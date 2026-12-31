@@ -1,0 +1,4 @@
+Claude Code 2.1.358 available=false 请先在终端登录 Claude Code
+Codex 0.180.0 available=true 
+session ready, model=opus, options=5, efforts=6, images=true
+Error: Fault { code: Unavailable, message: "ACP session/prompt 失败，需要通过厂商 CLI 登录", retryable: true, details: "" }

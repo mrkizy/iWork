@@ -1,0 +1,207 @@
+//! 扩展通知与原始事件共用有序入口。加载回放不重复写入执行记录。
+use iwork_domain::ade::{Fault, Result};
+use iwork_ports::ade::{Channel, Signal};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::watch;
+
+#[derive(Default)]
+pub struct Updates {
+    pub live: AtomicBool,
+    pub ready: AtomicBool,
+    pub mode: watch::Sender<String>,
+    work: watch::Sender<BTreeSet<String>>,
+    pub problem: watch::Sender<Option<Fault>>,
+}
+
+impl Updates {
+    pub async fn drain(&self) -> Result<()> {
+        let mut rx = self.work.subscribe();
+        rx.wait_for(|s| s.is_empty())
+            .await
+            .map_err(|_| Fault::unavailable("后台活动通道中断"))?;
+        Ok(())
+    }
+    pub async fn notice<C: Channel>(
+        &self,
+        method: &str,
+        params: &Value,
+        channel: &C,
+    ) -> Result<()> {
+        if method == "quota/status_update" {
+            if let Some(text) = quota(params) {
+                channel.signal(Signal::Quota(text)).await?;
+            }
+            return Ok(());
+        }
+        if method != "session/update" {
+            return Ok(());
+        }
+        let u = &params["update"];
+        let kind = u["sessionUpdate"].as_str().unwrap_or_default();
+        if kind == "current_mode_update" {
+            if let Some(mode) = u["currentModeId"].as_str() {
+                self.mode.send_replace(mode.into());
+            }
+        } else if kind == "config_option_update" {
+            if let Some(mode) = selection(&u["configOptions"], "mode") {
+                self.mode.send_replace(mode.into());
+            }
+            if self.live.load(Ordering::Acquire)
+                && let Some(model) = selection(&u["configOptions"], "model")
+            {
+                channel.signal(Signal::Model(model.into())).await?;
+            }
+        }
+        if kind == "tool_call"
+            && u["status"] == "failed"
+            && u["content"]
+                .to_string()
+                .contains("MCP server `iwork` failed")
+        {
+            return Err(Fault::unavailable(
+                "厂商无法挂载 iwork 协作工具，请检查同名服务或适配器版本",
+            ));
+        }
+        if !self.live.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if let Some((id, alive)) = activity(u) {
+            self.work.send_modify(|work| {
+                if alive {
+                    work.insert(id);
+                } else {
+                    work.remove(&id);
+                }
+            });
+        }
+        let text = u["content"]["text"].as_str().unwrap_or_default();
+        let signal = match kind {
+            "agent_message_chunk" if !text.is_empty() => Signal::Text(text.into()),
+            "agent_thought_chunk" if !text.is_empty() => Signal::Thought(text.into()),
+            "tool_call" | "tool_call_update" => {
+                let title = u["title"].as_str().unwrap_or_default();
+                let status = u["status"].as_str().unwrap_or_default();
+                if title.is_empty() && status.is_empty() {
+                    return Ok(());
+                }
+                Signal::Tool(format!(
+                    "{} {} {}",
+                    u["toolCallId"].as_str().unwrap_or_default(),
+                    title,
+                    status
+                ))
+            }
+            _ => return Ok(()),
+        };
+        channel.signal(signal).await?;
+        Ok(())
+    }
+}
+
+fn activity(u: &Value) -> Option<(String, bool)> {
+    let kind = u["sessionUpdate"].as_str()?;
+    let (field, prefix) = match kind {
+        "async_task_spawned" | "async_task_state_update" => ("asyncTaskId", "task"),
+        "subagent_spawned" | "subagent_state_update" => ("subagentSessionId", "child"),
+        "subagent_update" => ("sessionId", "child"),
+        _ => return None,
+    };
+    let state = u["state"]
+        .as_str()
+        .or_else(|| u["state"]["type"].as_str())
+        .or_else(|| u["state"]["status"].as_str());
+    let alive = if kind.ends_with("_spawned") {
+        true
+    } else {
+        match state? {
+            "running" | "active" | "stopping" | "in_progress" | "working" | "waiting"
+            | "queued" | "starting" => true,
+            "completed" | "finished" | "idle" | "ended" | "stopped" | "failed" | "cancelled"
+            | "disconnected" | "closed" | "succeeded" => false,
+            _ => return None,
+        }
+    };
+    Some((format!("{prefix}:{}", u[field].as_str()?), alive))
+}
+pub fn selection<'a>(options: &'a Value, id: &str) -> Option<&'a str> {
+    options.as_array()?.iter().find(|o| o["id"] == id)?["currentValue"].as_str()
+}
+
+pub fn choices(options: &Value, id: &str) -> Vec<String> {
+    let mut result = vec![];
+    if let Some(array) = options.as_array()
+        && let Some(list) = array
+            .iter()
+            .find(|o| o["id"] == id)
+            .and_then(|o| o["options"].as_array())
+    {
+        for item in list {
+            let items = item["options"]
+                .as_array()
+                .map_or(std::slice::from_ref(item), Vec::as_slice);
+            result.extend(
+                items
+                    .iter()
+                    .filter_map(|o| o["value"].as_str().map(String::from)),
+            );
+        }
+    }
+    result
+}
+
+/// 仅提取额度计量值。通知可能包含其他账户信息，不能存整份载荷。
+fn quota(value: &Value) -> Option<String> {
+    fn collect(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(used) = m.get("usedPercent").and_then(Value::as_f64) {
+                    let label = match m.get("meterId").and_then(Value::as_str) {
+                        Some("primary") => "短周期",
+                        Some("secondary") => "长周期",
+                        _ => "额度",
+                    };
+                    out.push(format!("{label}余 {:.0}%", (100. - used).clamp(0., 100.)));
+                }
+                for x in m.values() {
+                    collect(x, out)
+                }
+            }
+            Value::Array(values) => {
+                for x in values {
+                    collect(x, out)
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut items = vec![];
+    collect(value, &mut items);
+    (!items.is_empty()).then(|| items.join(" · "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn r6_background_shell_and_child_have_distinct_lifecycles() {
+        let mut open = BTreeSet::new();
+        for (n,u) in [
+            json!({"sessionUpdate":"async_task_spawned","asyncTaskId":"one"}),
+            json!({"sessionUpdate":"subagent_spawned","subagentSessionId":"one"}),
+            json!({"sessionUpdate":"async_task_state_update","asyncTaskId":"one","state":"completed"}),
+            json!({"sessionUpdate":"subagent_state_update","subagentSessionId":"one","state":"failed"})
+        ].iter().enumerate(){
+            let (id,alive)=activity(u).unwrap();
+            if alive{open.insert(id);}else{open.remove(&id);}
+            assert_eq!(open.len(),[1,2,1,0][n]);
+        }
+    }
+    #[test]
+    fn a3_only_meter_percentages_survive() {
+        let raw = json!({"info":"private","meters":[{"meterId":"primary","usedPercent":7.0}]});
+        assert_eq!(quota(&raw).unwrap(), "短周期余 93%");
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.120.1",
+    "@agentclientprotocol/codex-acp": "2.18.0"
+  },
+  "name": "iwork-adapters",
+  "private": true
+}

@@ -1,0 +1,13 @@
+Claude Code 2.1.358 available=false 请先在终端登录 Claude Code
+Codex 0.180.0 available=true 
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+invocation iwork_get_task
+quota reported = true
+total tokens 33087
+step 0 passed
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+quota reported = true
+total tokens 16603
+step 1 passed
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+step 2 passed

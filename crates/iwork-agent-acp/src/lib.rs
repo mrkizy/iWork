@@ -16,3 +16,5 @@ mod turns;
 
 pub use client::{AcpRuntime, AcpSession, AcpUpdates, MAX_FRAME_BYTES, MCP_UNSUPPORTED};
 pub use process::{ResourceSample, RuntimeLaunch};
+
+pub mod ade;
