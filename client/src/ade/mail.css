@@ -44,8 +44,8 @@
 .actions {justify-content:flex-end}
 .actions:has(>.iw-btn--primary) {justify-content:flex-start}
 .changes {display:flex;flex-direction:column;gap:7px;margin:7px 0}
-.diff {font-size:var(--fs-sm);white-space:pre}
-.diff span {display:block}
+.diff {font-size:var(--fs-sm);white-space:pre;overflow-anchor:none}
+.diff span {display:block;height:var(--line);line-height:var(--line);min-width:100%;width:max-content}
 .diff .added {color:var(--cdAdd);background:var(--cdAddBg)}
 .diff .deleted {color:var(--cdDel);background:var(--cdDelBg)}
 @media(max-width:1100px) {
