@@ -55,6 +55,44 @@ struct State {
     shortcut: String,
 }
 
+impl State {
+    fn update(&mut self, patch: &pb::AdeViewPatch) -> std::result::Result<Option<String>, String> {
+        let mut shortcut = None;
+        if !patch.snapshot_json.is_empty() {
+            let v: Value =
+                serde_json::from_slice(&patch.snapshot_json).map_err(|e| e.to_string())?;
+            self.pending.clear();
+            if let Some(rows) = v["letters"].as_object() {
+                for (id, l) in rows {
+                    if l["state"] == "pending" {
+                        self.pending.insert(id.clone());
+                    }
+                }
+            }
+            shortcut = v["settings"]["shortcut"].as_str().map(str::to_string);
+        }
+        for c in &patch.changes {
+            if c.collection == "letters" {
+                let pending = !c.removed
+                    && serde_json::from_slice::<Value>(&c.value_json).map_err(|e| e.to_string())?["state"]
+                        == "pending";
+                if pending {
+                    self.pending.insert(c.id.clone());
+                } else {
+                    self.pending.remove(&c.id);
+                }
+            }
+            if c.collection == "settings" {
+                shortcut = serde_json::from_slice::<Value>(&c.value_json)
+                    .map_err(|e| e.to_string())?["shortcut"]
+                    .as_str()
+                    .map(str::to_string);
+            }
+        }
+        Ok(shortcut)
+    }
+}
+
 #[derive(Default)]
 pub struct Effects(Mutex<State>);
 
@@ -73,49 +111,11 @@ impl Effects {
             return Ok(());
         }
         let mut state = self.0.lock().map_err(|_| "系统提示更新失败".to_string())?;
-        let mut shortcut = None;
         let old = state.pending.len();
-        if !patch.snapshot_json.is_empty() {
-            let v: Value =
-                serde_json::from_slice(&patch.snapshot_json).map_err(|e| e.to_string())?;
-            state.pending.clear();
-            if let Some(rows) = v["letters"].as_object() {
-                for (id, l) in rows {
-                    if l["state"] == "pending" {
-                        state.pending.insert(id.clone());
-                    }
-                }
-            }
-            shortcut = v["settings"]["shortcut"].as_str().map(str::to_string);
-        }
-        for c in &patch.changes {
-            if c.collection == "letters" {
-                let pending = !c.removed
-                    && serde_json::from_slice::<Value>(&c.value_json).map_err(|e| e.to_string())?["state"]
-                        == "pending";
-                if pending {
-                    state.pending.insert(c.id.clone());
-                } else {
-                    state.pending.remove(&c.id);
-                }
-            }
-            if c.collection == "settings" {
-                shortcut = serde_json::from_slice::<Value>(&c.value_json)
-                    .map_err(|e| e.to_string())?["shortcut"]
-                    .as_str()
-                    .map(str::to_string);
-            }
-        }
+        let shortcut = state.update(patch)?;
         let count = state.pending.len();
         if count != old || !patch.snapshot_json.is_empty() {
-            app.run_on_main_thread(move || {
-                let label = (count > 0).then(|| count.to_string());
-                dock::set_badge(label.as_deref());
-                if count > old {
-                    dock::request_attention()
-                }
-            })
-            .map_err(|e| e.to_string())?;
+            dock::update(app, old, count)?;
         }
         if let Some(next) = shortcut
             && next != state.shortcut
@@ -132,5 +132,59 @@ impl Effects {
             state.shortcut = next;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(id: &str, state: Option<&str>) -> pb::AdeChanged {
+        pb::AdeChanged {
+            collection: "letters".to_string(),
+            id: id.to_string(),
+            value_json: state
+                .map(|s| json!({"state":s}).to_string().into())
+                .unwrap_or_default(),
+            removed: state.is_none(),
+        }
+    }
+
+    #[test]
+    fn count_pending_once_across_replay_reply_removal_and_snapshot() {
+        let mut state = State::default();
+        let snapshot = pb::AdeViewPatch {
+            snapshot_json: json!({"letters":{"a":{"state":"pending"},"b":{"state":"unread"}},
+                "settings":{"shortcut":"Ctrl+Shift+Space"}})
+            .to_string()
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            state.update(&snapshot).unwrap().as_deref(),
+            Some("Ctrl+Shift+Space")
+        );
+        assert_eq!(state.pending.len(), 1);
+        let patch = pb::AdeViewPatch {
+            changes: vec![
+                update("a", Some("pending")),
+                update("b", Some("read")),
+                update("c", Some("pending")),
+            ],
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(state.update(&patch).unwrap().is_none());
+            assert_eq!(state.pending.len(), 2);
+        }
+        state
+            .update(&pb::AdeViewPatch {
+                changes: vec![update("a", Some("answered")), update("c", None)],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(state.pending.is_empty());
+        state.update(&snapshot).unwrap();
+        assert_eq!(state.pending.len(), 1);
     }
 }
