@@ -25,8 +25,13 @@ pub enum Signal {
         efforts: Vec<String>,
         images: bool,
     },
-    Text(String),
-    Thought(String),
+    /// 同一次执行中的消息片段。主会话用空来源，缺少消息编号时只能合并连续片段。
+    Chunk {
+        source: Id,
+        message: Id,
+        thought: bool,
+        text: String,
+    },
     Tool(String),
     Quota(String),
     Model(String),

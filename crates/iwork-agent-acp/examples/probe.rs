@@ -32,7 +32,12 @@ impl Channel for Probe {
                 );
                 *self.session.lock().unwrap() = session;
             }
-            Signal::Text(t) => self.text.lock().unwrap().push_str(&t),
+            Signal::Chunk {
+                source,
+                thought: false,
+                text,
+                ..
+            } if source.is_empty() => self.text.lock().unwrap().push_str(&text),
             Signal::Invoke { tool, .. } => {
                 println!("invocation {tool}");
                 *self.calls.lock().unwrap() += 1;

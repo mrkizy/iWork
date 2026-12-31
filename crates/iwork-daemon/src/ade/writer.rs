@@ -242,8 +242,7 @@ impl Writer {
                 } else {
                     if matches!(
                         signal,
-                        Signal::Text(_)
-                            | Signal::Thought(_)
+                        Signal::Chunk { .. }
                             | Signal::Tool(_)
                             | Signal::Question(_)
                             | Signal::Invoke { .. }

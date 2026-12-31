@@ -107,6 +107,8 @@ struct Running {
     cancel: CancellationToken,
 }
 struct Output {
+    source: Id,
+    message: Id,
     record: Record,
     checkpointed: Instant,
     dirty: bool,
@@ -121,7 +123,7 @@ struct Writer {
     adapters: Adapters,
     runs: BTreeMap<Id, Running>,
     forms: BTreeMap<Id, Reply<Value>>,
-    streams: BTreeMap<Id, Output>,
+    streams: BTreeMap<Id, Vec<Output>>,
     processing: BTreeSet<Id>,
     detecting: bool,
     detected: bool,

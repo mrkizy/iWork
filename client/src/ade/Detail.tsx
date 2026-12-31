@@ -34,6 +34,7 @@ const roleNames: Record<string, string> = {
   user: "你",
   system: "iWork",
   agent: "执行记录",
+  subagent: "子代理输出",
   assistant: "执行记录",
   thought: "思考",
   tool: "工具",

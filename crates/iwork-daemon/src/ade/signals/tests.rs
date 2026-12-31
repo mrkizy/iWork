@@ -125,3 +125,194 @@ fn r1_i4_duplicate_invocation_replays_first_success_and_error_across_reopen() {
         "b"
     );
 }
+
+fn message_chunk(text: &str, source: &str, message: &str) -> Signal {
+    Signal::Chunk {
+        source: source.into(),
+        message: message.into(),
+        thought: false,
+        text: text.into(),
+    }
+}
+
+fn running(dir: &DataDir) -> Writer {
+    let mut w = open(dir);
+    w.runs.insert(
+        "a".into(),
+        Running {
+            attempt: "one".into(),
+            vendor: "vendor".into(),
+            cancel: CancellationToken::new(),
+        },
+    );
+    w
+}
+
+#[test]
+fn t13_r6_interleaved_child_tool_does_not_split_delivery_number() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    for signal in [
+        message_chunk("交付编号 ABC", "", "part"),
+        Signal::Tool("子代理计时".into()),
+        message_chunk("DEFG", "", "part"),
+        message_chunk("并行消息", "child", "part"),
+        message_chunk("HI", "", "part"),
+    ] {
+        w.signal("a", "one", signal).unwrap();
+    }
+    w.flush("a").unwrap();
+    drop(w);
+    let reopened = open(&dir);
+    let history = reopened.db.history("a", 0, 10).unwrap();
+    let lines: Vec<_> = history
+        .iter()
+        .map(|(_, r)| (r.message.role.as_str(), r.message.text.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("agent", "交付编号 ABCDEFGHI"),
+            ("tool", "子代理计时"),
+            ("subagent", "并行消息")
+        ]
+    );
+    assert!(reopened.db.checkpoints().unwrap().is_empty());
+}
+
+#[test]
+fn v2_t13_adjacent_messages_and_sessions_keep_separate_identities() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    for (source, id, text) in [
+        ("", "q", "主"),
+        ("a", "q", "甲"),
+        ("b", "q", "乙"),
+        ("", "q", "句"),
+        ("", "r", "后续"),
+    ] {
+        w.signal("a", "one", message_chunk(text, source, id))
+            .unwrap();
+    }
+    w.flush("a").unwrap();
+    let lines =
+        w.db.history("a", 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|(_, r)| r.message.text)
+            .collect::<Vec<_>>();
+    assert_eq!(lines, ["主句", "甲", "乙", "后续"]);
+}
+
+/// 热路径对照，单独跑并记录墙钟时间。没有时延门槛，不代替打包后的端到端帧时验收。
+#[test]
+#[ignore = "100,000 条写入，单独运行"]
+fn v2_stream_cost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    let start = Instant::now();
+    for _ in 0..100_000 {
+        w.signal("a", "one", message_chunk("分片", "", "same"))
+            .unwrap();
+    }
+    w.flush("a").unwrap();
+    let elapsed = start.elapsed();
+    let rows = w.db.history("a", 0, 100).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|(_, r)| r.message.text.len())
+            .sum::<usize>(),
+        600_000
+    );
+    println!(
+        "stream n=100000 elapsed_us={} records={}",
+        elapsed.as_micros(),
+        rows.len()
+    );
+}
+
+#[test]
+fn t13_untagged_text_never_joins_across_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    for signal in [
+        message_chunk("第一次", "", ""),
+        message_chunk("结束", "", ""),
+        Signal::Tool("执行".into()),
+        message_chunk("第二次", "", ""),
+    ] {
+        w.signal("a", "one", signal).unwrap();
+    }
+    w.flush("a").unwrap();
+    let records = w.db.history("a", 0, 10).unwrap();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].1.message.text, "第一次结束");
+    assert_eq!(records[2].1.message.text, "第二次");
+}
+
+#[test]
+fn r6_o5_generated_child_text_stays_out_of_the_home_reply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    w.change(|e| {
+        e.board.reception.current = "idea".into();
+        e.board.ideas.insert(
+            "idea".into(),
+            Idea {
+                id: "idea".into(),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+    for signal in [
+        message_chunk("正文", "", "c"),
+        message_chunk("内部步骤", "child", "c"),
+        message_chunk("结束", "", "c"),
+    ] {
+        w.signal(ORCHESTRATOR, "one", signal).unwrap();
+    }
+    w.flush(ORCHESTRATOR).unwrap();
+    assert_eq!(w.board.ideas["idea"].reply, "正文结束");
+    assert_eq!(w.db.history("idea", 0, 10).unwrap().len(), 2);
+}
+
+#[test]
+fn t13_v2_interleaved_pending_records_survive_checkpoints_exactly_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    for j in 0..=MAX_RECORDS {
+        let source = format!("child-{j}");
+        w.signal("a", "one", message_chunk(&source, &source, "part"))
+            .unwrap();
+    }
+    assert_eq!(w.db.history("a", 0, 100).unwrap().len(), MAX_RECORDS);
+    w.signal("a", "one", message_chunk("最后", "", "part"))
+        .unwrap();
+    for s in w.streams.values_mut().flatten() {
+        s.checkpointed -= Duration::from_secs(1);
+    }
+    w.checkpoints().unwrap();
+    assert_eq!(w.db.checkpoints().unwrap().len(), 2);
+    drop(w);
+    for _ in 0..2 {
+        let mut next = open(&dir);
+        next.recover().unwrap();
+        assert!(next.db.checkpoints().unwrap().is_empty());
+        let records = next.db.history("a", 0, 100).unwrap();
+        assert_eq!(records.len(), MAX_RECORDS + 2);
+        let texts = records
+            .into_iter()
+            .map(|(_, r)| r.message.text)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(texts.len(), MAX_RECORDS + 2);
+        assert!(texts.contains("最后"));
+    }
+}

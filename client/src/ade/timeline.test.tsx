@@ -124,6 +124,22 @@ it("T-13：刚提交的同编号最终记录替代增量，已持久化与较早
   expect(screen.queryByText("核实数据行 2")).not.toBeInTheDocument();
 });
 
+it("T-13 R-6：子会话与正文交错时保留两条完整记录", async () => {
+  const { call, patch } = display(sample(1));
+  open();
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  for (const [messageId, role, text] of [
+    ["a", "agent", "编号 ABC"],
+    ["b", "subagent", "校验通过"],
+    ["a", "agent", "DEFG"],
+  ]) {
+    patch(create(AdeViewPatchSchema, { deltas: [{ task: "t1", messageId, role, text }] }));
+  }
+  await screen.findByText("编号 ABCDEFG");
+  expect(screen.getByText("子代理输出")).toBeInTheDocument();
+  expect(screen.getByText("校验通过")).toBeInTheDocument();
+});
+
 it("A-4：导出遍历所有页面，顺序和首尾均不依赖渲染窗口", async () => {
   const { call } = display(sample(1));
   call.mockImplementation(async (action, op, args) => {

@@ -170,11 +170,11 @@ export function Composer(p:{placeholder:string;onSend:(text:string,files:FileRef
 }
 
 export function TimelineRow(p:{m:Message}){
-  const name=()=>({user:"你",system:"iWork",agent:"执行记录",assistant:"执行记录",thought:"思考",tool:"工具",error:"运行错误"} as Record<string,string>)[p.m.role]??p.m.role;
+  const name=()=>({user:"你",system:"iWork",agent:"执行记录",subagent:"子代理输出",assistant:"执行记录",thought:"思考",tool:"工具",error:"运行错误"} as Record<string,string>)[p.m.role]??p.m.role;
   return <div class="timeline-row" data-role={p.m.role}>
     <Show when={p.m.role==="thought"||p.m.role==="tool"} fallback={<>
       <div class="row"><strong>{name()}</strong><time>{time(p.m.at)}</time></div>
-      <Show when={p.m.role==="agent"||p.m.role==="assistant"} fallback={<p class="prose">{p.m.text}</p>}><Rich text={p.m.text}/></Show>
+      <Show when={p.m.role==="agent"||p.m.role==="assistant"||p.m.role==="subagent"} fallback={<p class="prose">{p.m.text}</p>}><Rich text={p.m.text}/></Show>
     </>}>
       <details><summary>{name()} · {p.m.text.split("\n",1)[0].slice(0,90)}</summary><pre>{p.m.text}</pre></details>
     </Show>

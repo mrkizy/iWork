@@ -1,10 +1,46 @@
 use super::*;
 
 const MAX_FRAGMENT: usize = 128 * 1024;
+const MAX_RECORDS: usize = 32;
+
+/// 只在给定来源与消息编号都相同的情况下跨过其他记录拼接。
+fn fragment(outputs: &[Output], role: &str, source: &str, message: &str) -> Option<usize> {
+    if role == "tool" {
+        return None;
+    }
+    let same =
+        |s: &Output| s.source == source && s.message == message && s.record.message.role == role;
+    if let [single] = outputs {
+        return same(single).then_some(0);
+    }
+    if message.is_empty() {
+        return outputs
+            .last()
+            .filter(|s| same(s))
+            .map(|_| outputs.len() - 1);
+    }
+    outputs.iter().rposition(same)
+}
+
+impl Output {
+    fn publish(&mut self, publisher: &Publisher, text: String) {
+        self.dirty = true;
+        self.record.message.text.push_str(&text);
+        transient(
+            publisher,
+            pb::AdeDelta {
+                task: self.record.task.clone(),
+                message_id: self.record.message.id.clone(),
+                role: self.record.message.role.clone(),
+                text,
+            },
+        );
+    }
+}
 
 impl Writer {
     pub(super) fn checkpoints(&mut self) -> Result<()> {
-        for output in self.streams.values_mut() {
+        for output in self.streams.values_mut().flatten() {
             if output.dirty && output.checkpointed.elapsed() >= Duration::from_millis(250) {
                 self.db.checkpoint(&output.record)?;
                 output.dirty = false;
@@ -14,37 +50,63 @@ impl Writer {
         Ok(())
     }
     pub(super) fn flush(&mut self, task: &str) -> Result<()> {
-        let Some(stream) = self.streams.get(task) else {
+        let Some(outputs) = self.streams.get(task) else {
             return Ok(());
         };
-        let record = stream.record.clone();
+        let records: Vec<_> = outputs.iter().map(|s| s.record.clone()).collect();
         self.change(|e| {
-            if task == ORCHESTRATOR && record.message.role == "agent" {
-                let key = &e.board.reception.current;
-                if let Some(idea) = e.board.ideas.get_mut(key) {
-                    idea.reply.push_str(&record.message.text);
+            if task == ORCHESTRATOR
+                && let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current)
+            {
+                for r in &records {
+                    if r.message.role == "agent" {
+                        idea.reply.push_str(&r.message.text);
+                    }
                 }
             }
-            e.records.push(record);
+            e.records.extend(records);
             Ok(())
         })?;
         self.streams.remove(task);
         Ok(())
     }
-    fn append(&mut self, task: &str, role: &str, text: String) -> Result<()> {
-        if self.streams.get(task).is_some_and(|s| {
-            s.record.message.role != role || s.record.message.text.len() + text.len() > MAX_FRAGMENT
-        }) {
-            self.flush(task)?;
+    fn append(
+        &mut self,
+        task: &str,
+        role: &str,
+        source: Id,
+        message: Id,
+        text: String,
+    ) -> Result<()> {
+        if let Some(outputs) = self.streams.get_mut(task) {
+            let bytes = match outputs.as_slice() {
+                [one] => one.record.message.text.len(),
+                many => many.iter().map(|s| s.record.message.text.len()).sum(),
+            };
+            if bytes + text.len() <= MAX_FRAGMENT
+                && let Some(index) = fragment(outputs, role, &source, &message)
+            {
+                outputs[index].publish(&self.publisher, text);
+                return Ok(());
+            }
+            // 单路正文换到新消息即可封存。已编号的正文中间可能穿插其他会话和工具。
+            let unfinished = outputs
+                .iter()
+                .any(|s| !s.message.is_empty() && (s.source != source || role == "tool"));
+            if bytes + text.len() > MAX_FRAGMENT || outputs.len() >= MAX_RECORDS || !unfinished {
+                self.flush(task)?;
+            }
         }
         let task_id = if task == ORCHESTRATOR {
             self.board.reception.current.clone()
         } else {
             task.to_owned()
         };
-        let stream = self.streams.entry(task.into()).or_insert_with(|| Output {
+        let mut stream = Output {
+            source,
+            message,
             record: Record {
-                task: task_id.clone(),
+                task: task_id,
                 message: Message {
                     id: id(),
                     role: role.into(),
@@ -54,18 +116,13 @@ impl Writer {
             },
             checkpointed: Instant::now(),
             dirty: false,
-        });
-        stream.dirty = true;
-        stream.record.message.text.push_str(&text);
-        transient(
-            &self.publisher,
-            pb::AdeDelta {
-                task: task_id,
-                message_id: stream.record.message.id.clone(),
-                role: role.into(),
-                text,
-            },
-        );
+        };
+        stream.publish(&self.publisher, text);
+        let outputs = self.streams.entry(task.into()).or_default();
+        outputs.push(stream);
+        if role == "tool" && outputs.len() == 1 {
+            self.flush(task)?;
+        }
         Ok(())
     }
 
@@ -133,14 +190,23 @@ impl Writer {
         }
     }
     pub(super) fn signal(&mut self, task: &str, attempt: &str, signal: Signal) -> Result<Value> {
-        let vendor = self.runs[task].vendor.clone();
         match signal {
-            Signal::Text(text) => self.append(task, "agent", text)?,
-            Signal::Thought(text) => self.append(task, "thought", text)?,
-            Signal::Tool(text) => {
-                self.append(task, "tool", text)?;
-                self.flush(task)?;
+            Signal::Chunk {
+                source,
+                message,
+                thought,
+                text,
+            } => {
+                let role = if thought {
+                    "thought"
+                } else if source.is_empty() {
+                    "agent"
+                } else {
+                    "subagent"
+                };
+                self.append(task, role, source, message, text)?;
             }
+            Signal::Tool(text) => self.append(task, "tool", String::new(), String::new(), text)?,
             Signal::Invoke {
                 request,
                 tool,
@@ -153,6 +219,7 @@ impl Writer {
                 efforts,
                 images,
             } => {
+                let vendor = self.runs[task].vendor.clone();
                 self.change(|e| {
                     if task == ORCHESTRATOR {
                         e.board.reception.session = session;
@@ -172,6 +239,7 @@ impl Writer {
                 })?;
             }
             Signal::Quota(q) => {
+                let vendor = self.runs[task].vendor.clone();
                 if self
                     .board
                     .providers

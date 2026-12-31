@@ -119,8 +119,16 @@ impl Updates {
                     total: value("totalTokens"),
                 })
             }
-            "agent_message_chunk" if !text.is_empty() => Signal::Text(text.into()),
-            "agent_thought_chunk" if !text.is_empty() => Signal::Thought(text.into()),
+            "agent_message_chunk" | "agent_thought_chunk" if !text.is_empty() => Signal::Chunk {
+                source: if root {
+                    String::new()
+                } else {
+                    params["sessionId"].as_str().unwrap_or_default().into()
+                },
+                message: u["messageId"].as_str().unwrap_or_default().into(),
+                thought: kind == "agent_thought_chunk",
+                text: text.into(),
+            },
             "tool_call" | "tool_call_update" => {
                 let title = u["title"].as_str().unwrap_or_default();
                 let status = u["status"].as_str().unwrap_or_default();
@@ -263,6 +271,60 @@ mod lifecycle_tests {
         async fn cancelled(&self) {
             std::future::pending::<()>().await
         }
+    }
+
+    #[tokio::test]
+    async fn v2_r6_preserves_message_identity_but_not_prior_session_replay() {
+        #[derive(Default)]
+        struct Collect(std::sync::Mutex<Vec<(String, String, bool, String)>>);
+        impl Channel for Collect {
+            async fn signal(&self, s: Signal) -> Result<Value> {
+                let Signal::Chunk {
+                    source,
+                    message,
+                    thought,
+                    text,
+                } = s
+                else {
+                    panic!("只应收到正文")
+                };
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((source, message, thought, text));
+                Ok(Value::Null)
+            }
+            async fn cancelled(&self) {
+                std::future::pending::<()>().await
+            }
+        }
+        let output = Collect::default();
+        let updates = Updates::default();
+        for (session, kind, number) in [
+            ("old", "agent_message_chunk", None),
+            ("main", "agent_message_chunk", Some("v2")),
+            ("child", "agent_message_chunk", Some("v2")),
+            ("main", "agent_thought_chunk", None),
+        ] {
+            if session == "main" {
+                updates.begin("main");
+            }
+            let input = json!({"sessionId":session,"update":{"messageId":number,
+                "sessionUpdate":kind,"content":{"type":"text","text":"片段"}}});
+            updates
+                .notice("session/update", &input, &output)
+                .await
+                .unwrap();
+        }
+        let got = output.0.into_inner().unwrap();
+        assert_eq!(
+            got,
+            [
+                ("".into(), "v2".into(), false, "片段".into()),
+                ("child".into(), "v2".into(), false, "片段".into()),
+                ("".into(), "".into(), true, "片段".into()),
+            ]
+        );
     }
 
     #[tokio::test]
