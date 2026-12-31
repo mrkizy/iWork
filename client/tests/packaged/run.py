@@ -1,0 +1,142 @@
+"""macOS 上使用真实的发布包和真实后台进行托管测试。每次只操作隔离的测试目录。"""
+import base64
+import datetime
+import hashlib
+import json
+import mimetypes
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+APP = REPO / "target/release/dist/unsigned/iWork.app"
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def write_plist(path, **values):
+    path.write_bytes(plistlib.dumps(values))
+
+
+def build(root):
+    dev = Path(output("xcode-select", "-p")) / "Platforms/MacOSX.platform/Developer"
+    frameworks = dev / "Library/Frameworks"
+    libs = dev / "usr/lib"
+    target = root / "DesktopTests.xctest"
+    contents = target / "Contents"
+    exe = contents / "MacOS/DesktopTests"
+    exe.parent.mkdir(parents=True)
+    resources = contents / "Resources"
+    resources.mkdir()
+    shutil.copy(HERE / "page.js", resources)
+    write_plist(contents / "Info.plist", CFBundleIdentifier="dev.iwork.ade.tests",
+                CFBundleName="DesktopTests", CFBundlePackageType="BNDL", CFBundleVersion="1",
+                CFBundleShortVersionString="1.0", CFBundleExecutable=exe.name)
+    subprocess.run(["xcrun", "swiftc", "-module-name", "DesktopTests", "-swift-version", "5",
+                    "-warnings-as-errors", "-F", frameworks, "-I", libs, "-L", libs,
+                    "-Xlinker", "-rpath", "-Xlinker", frameworks,
+                    "-Xlinker", "-rpath", "-Xlinker", libs,
+                    "-emit-library", "-Xlinker", "-bundle", "-o", exe, HERE / "Desktop.swift"], check=True)
+    subprocess.run(["codesign", "--sign", "-", "--force", target], check=True)
+    spec = root / "Desktop.xctestrun"
+    bootstrap = {"DYLD_FRAMEWORK_PATH": str(frameworks),
+                 "DYLD_LIBRARY_PATH": str(libs),
+                 "DYLD_INSERT_LIBRARIES": str(libs / "libXCTestBundleInject.dylib"),
+                 "XCInjectBundleInto": str(root / "iWork.app/Contents/MacOS/iwork-client")}
+    environment = {
+        "IWORK_DATA_DIR": str(root / "data"), "IWORK_WORK_ROOT": str(root / "work"),
+        "IWORK_TEST_RUN": str(root), "PATH": os.environ["PATH"],
+    }
+    test = dict(BlueprintName="DesktopTests", ProductModuleName="DesktopTests",
+                TestHostPath=str(root / "iWork.app"), TestBundlePath=str(target),
+                TestHostBundleIdentifier="dev.iwork.client", IsAppHostedTestBundle=True,
+                TestingEnvironmentVariables=bootstrap, EnvironmentVariables=environment,
+                IsUITestBundle=False, IsEnabled=True, ParallelizationEnabled=False)
+    write_plist(spec, __xctestrun_metadata__={"FormatVersion": 2},
+                TestConfigurations=[dict(Name="macOS", IsEnabled=True, TestTargets=[test])],
+                TestPlan={"Name": "iWork", "IsDefault": True}, CodeCoverageBuildableInfos=[])
+    return spec
+
+
+def launch(root, source=APP):
+    """Requires a fresh directory. Never targets a user's existing application or database."""
+    os.umask(0o077)
+    root.mkdir()
+    for name in ("work", "data", "steps"):
+        (root / name).mkdir()
+    with open(root / "commit", "w") as dest:
+        dest.write(output("git", "-C", REPO, "rev-parse", "HEAD") + "\n")
+    bundle = root / "iWork.app"
+    subprocess.run(["cp", "-cR", source, bundle], check=True)
+    binary = bundle / "Contents/MacOS"
+    names = ("iwork-client", "iwork-daemon")
+    hashes = {f: hashlib.sha256((binary / f).read_bytes()).hexdigest() for f in names}
+    (root / "hashes.json").write_text(json.dumps(hashes))
+    spec = build(root)
+    (root / "start").write_text(datetime.datetime.now(datetime.timezone.utc).isoformat())
+    env = dict(os.environ, IWORK_DATA_DIR=str(root / "data"), IWORK_WORK_ROOT=str(root / "work"))
+    with open(root / "daemon.log", "w") as log:
+        daemon = subprocess.Popen([binary / "iwork-daemon"], cwd=root / "work",
+                                  stderr=subprocess.STDOUT, stdout=log, env=env)
+    try:
+        ready = root / "data/run/daemon.status.json"
+        for _ in range(300):
+            if daemon.poll() is not None:
+                raise RuntimeError("后台退出，请看 daemon.log")
+            if ready.is_file() and json.loads(ready.read_text())["phase"] == "Ready":
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError("等待后台超时")
+        subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", spec,
+                        "-destination", "platform=macOS", "-parallel-testing-enabled", "NO",
+                        "-test-timeouts-enabled", "NO", "-resultBundlePath", root / "Tests.xcresult"],
+                       cwd=root, check=True)
+    finally:
+        if daemon.poll() is None:
+            daemon.terminate()
+        daemon.wait(timeout=30)
+
+
+def step(root, op, **opts):
+    directory = root / "steps"
+    previous = max([int(p.stem) for p in directory.glob("*.json")], default=0)
+    slot = directory / f"{previous + 1:05d}"
+    tmp = slot.with_suffix(".new")
+    tmp.write_text(json.dumps(dict(op=op, **opts), ensure_ascii=False))
+    tmp.rename(slot.with_suffix(".json"))
+    result = slot.with_suffix(".result")
+    for _ in range(600):
+        if result.exists():
+            ack = json.loads(result.read_text())
+            if "error" in ack:
+                raise ValueError(ack["error"])
+            return ack
+        time.sleep(0.05)
+    raise TimeoutError(f"测试窗口未响应 {slot.name}")
+
+
+def main():
+    where, op, *args = sys.argv[1:]
+    root = Path(where).resolve()
+    if op == "launch":
+        launch(root, Path(args[0]).resolve() if args else APP)
+        return
+    options = json.loads(args[0]) if args else {}
+    if op == "paste":
+        file = Path(options.pop("file"))
+        options.update(filename=file.name, bytes=base64.b64encode(file.read_bytes()).decode(),
+                       mime=mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+    ack = step(root, op, **options)
+    print(json.dumps(ack, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
