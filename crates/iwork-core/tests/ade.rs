@@ -1,0 +1,299 @@
+//! 独立描述任务、信件、调度、交付的可见行为。
+use iwork_core::ade::*;
+use iwork_domain::ade::*;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+fn next() -> String {
+    static ID: AtomicUsize = AtomicUsize::new(0);
+    format!("{:08}", ID.fetch_add(1, Ordering::Relaxed))
+}
+fn board() -> Board {
+    let mut board = Board::default();
+    board.settings.vendor = "a".into();
+    for id in ["a", "b"] {
+        board.providers.insert(
+            id.into(),
+            Provider {
+                id: id.into(),
+                available: true,
+                ..Default::default()
+            },
+        );
+        board.projects.insert(
+            id.into(),
+            Project {
+                id: id.into(),
+                name: id.into(),
+                ..Default::default()
+            },
+        );
+    }
+    board
+}
+fn draft() -> Draft {
+    Draft {
+        project: "a".into(),
+        goal: "可重复构建".into(),
+        title: "构建".into(),
+        reason: "拆分验证".into(),
+        ..Default::default()
+    }
+}
+fn plan(e: &Edit, parent: &str, d: Draft) -> Result<Vec<Task>> {
+    e.plan(
+        Origin {
+            creator: "user",
+            parent,
+            original: None,
+        },
+        vec![d],
+    )
+}
+fn spawn(e: &mut Edit, parent: &str) -> Id {
+    let tasks = plan(e, parent, draft()).unwrap();
+    e.create(tasks).unwrap().pop().unwrap()
+}
+fn active(e: &mut Edit) -> Id {
+    let id = spawn(e, "");
+    e.start(&id).unwrap();
+    id
+}
+fn delivery() -> Value {
+    json!({"conclusion":"验证完毕","verify":"运行测试","remaining":"无"})
+}
+fn deliver(e: &mut Edit, id: &str) {
+    e.submit(id, &delivery(), vec![]).unwrap();
+    e.end_turn(id).unwrap();
+    assert_eq!(e.task(id).unwrap().status, Status::Validating);
+}
+fn answer(action: &str) -> Answer {
+    Answer {
+        action: action.into(),
+        ..Default::default()
+    }
+}
+fn confirm() -> Value {
+    json!({"kind":"confirm","title":"发布吗","question":"是否发布","situation":"测试完成","impact":"暂停发布"})
+}
+
+#[test]
+fn t3_t4_depth_five_and_minimal_inheritance() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 0, next);
+    e.board.projects.get_mut("a").unwrap().vendor = "b".into();
+    let mut id = active(&mut e);
+    e.system(&id, "只属于父任务的内容").unwrap();
+    for depth in 2..=MAX_DEPTH {
+        id = spawn(&mut e, &id);
+        let t = e.task(&id).unwrap();
+        assert_eq!(t.depth, depth);
+        assert_eq!(t.vendor, "b");
+        assert!(!input_text(&t.pending).contains("只属于"));
+    }
+    assert!(plan(&e, &id, draft()).is_err());
+}
+#[test]
+fn t6_t7_i5_ten_topics_return_in_one_message_and_reply_only_once() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let id = active(&mut e);
+    let topics:Vec<_>=(0..10).map(|i|json!({"title":format!("模块{i}"),"goal":"给出结论","background":"背景","write_code":false})).collect();
+    let letter = e
+        .send(
+            &id,
+            json!({"kind":"topics","title":"一次拆分","description":"分工","topics":topics}),
+            vec![],
+        )
+        .unwrap();
+    assert!(e.submit(&id, &delivery(), vec![]).is_err());
+    e.end_turn(&id).unwrap();
+    assert_eq!(e.task(&id).unwrap().wait, Some(Wait::Reply));
+    let answer = Answer {
+        selected: (0..10).collect(),
+        ..Default::default()
+    };
+    let ids = e.reply(&letter, answer.clone()).unwrap().spawned;
+    assert_eq!(ids.len(), 10);
+    assert_eq!(e.reply(&letter, answer).unwrap_err().code, Code::Conflict);
+    e.start(&id).unwrap();
+    e.end_turn(&id).unwrap();
+    assert_eq!(e.task(&id).unwrap().wait, Some(Wait::Children));
+    for child in &ids {
+        e.start(child).unwrap();
+        deliver(&mut e, child);
+        e.passed(child, Evidence::default()).unwrap();
+    }
+    let p = e.task(&id).unwrap();
+    assert_eq!(p.status, Status::Queued);
+    assert_eq!(p.pending.len(), 1);
+    for child in ids {
+        assert!(p.pending[0].text.contains(&child))
+    }
+}
+#[test]
+fn r1_i4_reject_invalid_batch_and_letter_without_side_effects() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let root = active(&mut e);
+    let mut invalid = draft();
+    invalid.goal = String::new();
+    assert!(
+        e.plan(
+            Origin {
+                creator: "agent",
+                parent: &root,
+                original: None
+            },
+            vec![draft(), invalid]
+        )
+        .is_err()
+    );
+    assert_eq!(e.board.tasks.len(), 1);
+    for key in ["title", "situation", "question", "impact"] {
+        let mut body = confirm();
+        body.as_object_mut().unwrap().remove(key);
+        assert!(
+            e.send(&root, body, vec![])
+                .unwrap_err()
+                .message
+                .contains(key)
+        )
+    }
+    assert!(e.board.letters.is_empty());
+    let other = active(&mut e);
+    let letter = e.send(&root, confirm(), vec![]).unwrap();
+    assert!(e.withdraw(&other, &letter).is_err());
+    e.withdraw(&root, &letter).unwrap();
+    assert!(e.reply(&letter, answer("yes")).is_err());
+}
+#[test]
+fn i2_i6_i7_multiple_answers_are_batched_and_notices_never_block() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 5, next);
+    let root = active(&mut e);
+    let notice = e
+        .send(
+            &root,
+            json!({"kind":"notice","title":"发布记录","text":"已交接"}),
+            vec![],
+        )
+        .unwrap();
+    assert!(!pending(e.board, &root));
+    assert!(e.reply(&notice, answer("yes")).is_err());
+    e.read(&notice).unwrap();
+    let l1 = e.send(&root, confirm(), vec![]).unwrap();
+    let l2=e.send(&root,json!({"kind":"choice","title":"选哪个","situation":"选格式","impact":"等候",
+        "options":[{"name":"甲","effect":"快","cost":"大"},{"name":"乙","effect":"慢","cost":"小"}],"recommendation":"乙","rationale":"省资源"}),vec![]).unwrap();
+    e.end_turn(&root).unwrap();
+    e.reply(&l1, answer("yes")).unwrap();
+    e.reply(
+        &l2,
+        Answer {
+            selected: vec![1],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    e.start(&root).unwrap();
+    let m = input_text(&e.task(&root).unwrap().inflight);
+    assert!(m.contains("发布吗") && m.contains('乙'));
+    assert_eq!(e.board.letters.len(), 3);
+}
+#[test]
+fn t8_t9_third_failure_blocks_and_failed_landing_keeps_review_ready() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 2, next);
+    let id = active(&mut e);
+    e.change(&id).unwrap().write_code = true;
+    for n in 0..3 {
+        if n > 0 {
+            e.start(&id).unwrap();
+        }
+        deliver(&mut e, &id);
+        e.failed_check(&id, "conflict src/a").unwrap();
+    }
+    let confirm = e.board.letters.values().next().unwrap();
+    assert_eq!(confirm.source, "check");
+    e.reply(&confirm.id.clone(), answer("yes")).unwrap();
+    assert_eq!(e.task(&id).unwrap().check_failures, 0);
+    e.start(&id).unwrap();
+    deliver(&mut e, &id);
+    e.passed(&id, Evidence::default()).unwrap();
+    let letter = e
+        .board
+        .letters
+        .values()
+        .find(|l| l.kind == Kind::Review)
+        .unwrap();
+    let key = letter.id.clone();
+    assert!(e.reply(&key, answer("return")).is_err());
+    assert!(e.reply(&key, answer("merge")).unwrap().merge);
+    e.landed(&id, Err(Fault::conflict("用户工作副本有改动")))
+        .unwrap();
+    assert_eq!(e.task(&id).unwrap().status, Status::ReviewReady);
+    assert_eq!(
+        e.board
+            .letters
+            .values()
+            .filter(|l| l.kind == Kind::Review)
+            .count(),
+        2
+    );
+}
+#[test]
+fn r3_r4_woken_task_precedes_new_and_forms_return_slots() {
+    let mut b = board();
+    b.settings.parallel = 1;
+    let mut e = Edit::new(&mut b, 1, next);
+    let id = active(&mut e);
+    let newer = spawn(&mut e, "");
+    let busy = BTreeSet::from([id.clone()]);
+    assert_eq!(next_work(e.board, &busy), None);
+    let letter = e.send(&id, confirm(), vec![]).unwrap();
+    e.end_turn(&id).unwrap();
+    let free = BTreeSet::new();
+    assert_eq!(next_work(e.board, &free), Some(Work::Run(newer)));
+    e.now = 9;
+    e.reply(&letter, answer("yes")).unwrap();
+    assert_eq!(next_work(e.board, &free), Some(Work::Run(id)));
+}
+#[test]
+fn t10_t11_prerequisite_failure_and_cancellation_keep_finished_children() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 3, next);
+    let id = active(&mut e);
+    let child = spawn(&mut e, &id);
+    let mut cross = draft();
+    cross.project = "b".into();
+    let other = e.create(plan(&e, &id, cross).unwrap()).unwrap().remove(0);
+    e.start(&other).unwrap();
+    deliver(&mut e, &other);
+    e.passed(&other, Evidence::default()).unwrap();
+    assert_eq!(e.task(&other).unwrap().status, Status::ReviewReady);
+    e.start(&child).unwrap();
+    for n in 0..=RETRIES {
+        if n > 0 {
+            e.start(&child).unwrap();
+        }
+        e.run_error(&child, "运行失败".into()).unwrap();
+    }
+    assert_eq!(e.task(&child).unwrap().status, Status::Failed);
+    assert_eq!(e.cancel(&id).unwrap().len(), 2);
+    assert!(!pending(e.board, &other));
+    e.stopped(&id).unwrap();
+    assert!(e.retry(&child).is_err());
+}
+#[test]
+fn i3_recovery_is_idempotent_and_never_auto_replays_inflight() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 4, next);
+    let id = active(&mut e);
+    e.recover().unwrap();
+    e.recover().unwrap();
+    assert_eq!(e.board.letters.len(), 1);
+    assert!(e.task(&id).unwrap().inflight.is_empty());
+    let letter = e.board.letters.keys().next().unwrap().clone();
+    e.reply(&letter, answer("continue")).unwrap();
+    assert_eq!(e.task(&id).unwrap().pending.len(), 1);
+}

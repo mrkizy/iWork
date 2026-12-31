@@ -10,3 +10,5 @@ pub mod notify;
 pub mod project_identity;
 pub mod recovery;
 pub mod turn;
+
+pub mod ade;
