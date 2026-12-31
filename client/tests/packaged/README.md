@@ -96,3 +96,35 @@ touch "$RUN/stop"
 ## Linux 原生附件与项目拖放（A-1、A-2、AC33、AC34）
 
 上面第二个脚本在同一隔离桌面和测试目录内运行。另需 xclip、GTK 3 Python 绑定、Git 已配置的测试身份以及桌面上未被其他窗口遮挡的 iWork 输入框。不会配置当前用户的提交身份。用系统文件框选中普通文本、恰好 20 MiB 和再多一个字节的文件，通过外部 GTK 窗口向 iWork 拖入含中文与空格的文件，再从系统剪贴板粘贴 PNG、本机文件与普通文字。上传成功不仅检查界面文件名，还核对测试目录中制品的路径摘要及每个字节。拒绝超限时保留 size-over.png 供检查。最后拖入目录、确认初始化，并从版本库的首次提交读回原始测试内容。
+
+## 原生问卷、插话、表格和列表恢复（R-6、I-3、T-13、O-5、O-7）
+
+在 macOS 上用专门的空测试宿主，Codex 需已登录。每条命令在仓库根目录运行。在一个终端设置新的 RUN，执行下面的启动命令。
+
+```sh
+IWORK_FAULT_TEST=1 python3 client/tests/packaged/run.py "$RUN" launch
+```
+
+等 heartbeat.json 出现，在另一个终端对同一目录运行下列命令。
+
+```sh
+python3 -u client/tests/packaged/recovery.py "$RUN"
+python3 client/tests/packaged/run.py "$RUN" finish
+```
+
+脚本创建专用项目和两个任务，先在未答原生问题时强制结束后台，等原问题与续接信同时出现，回答原问题。另一个任务在 40 秒命令执行中连续插话，再连续发两条入口查询并第二次强杀。验收和合入都使用界面。保留运行目录里的 faults.jsonl、五份 line 文本、listBefore 和 listAfter、截图、主分支和任务分支。脚本检查指定顺序、唯一性和回执，不能保证模型一定使用原生工具或严格遵从输出格式。没有实际走到的分支不能判通过，失败时保留原始证据并检查执行记录。
+
+## 关窗后执行、客户端退出后执行与重开（FR12、AC10）
+
+另建新 RUN，按上一节的两个终端操作，启动时只设置 IWORK_REOPEN_TEST=1。不能和强杀选项共用。
+
+```sh
+IWORK_REOPEN_TEST=1 python3 client/tests/packaged/run.py "$RUN" launch
+```
+
+```sh
+python3 -u client/tests/packaged/lifecycle.py "$RUN"
+python3 client/tests/packaged/run.py "$RUN" finish
+```
+
+脚本在任务运行中通过 AppKit 关窗，检查隐藏前后状态，再退出第一个宿主。测试命令只有在关窗和确认客户端进程消失之后，才能依次写出两个回执。只读核对客户端不在时已产生的验收信。第二次打开同一份包，核对进程号、同一后台、信件与文件，再在界面通过并合入。前后的操作分别在 first-steps 和 steps，时序在 lifecycle.jsonl。两次 XCTest 都要正常结束。

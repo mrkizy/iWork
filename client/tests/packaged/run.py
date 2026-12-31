@@ -133,6 +133,11 @@ def launch(root, source=APP):
     with open(root / "commit", "w") as dest:
         dest.write(output("git", "-C", REPO, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}") + "\n")
     fault_test = os.environ.get("IWORK_FAULT_TEST") == "1"
+    reopen_test = os.environ.get("IWORK_REOPEN_TEST") == "1"
+    if reopen_test:
+        if fault_test:
+            raise ValueError("重开客户端测试与强杀后台测试使用不同宿主")
+        (root / "allow-reopen-test").touch(exist_ok=False)
     if fault_test:
         (root / "allow-fault-test").touch(exist_ok=False)
     bundle = root / "iWork.app"
@@ -166,10 +171,28 @@ def launch(root, source=APP):
             time.sleep(0.1)
         else:
             raise TimeoutError("等待后台超时")
-        subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", spec,
-                        "-destination", "platform=macOS", "-parallel-testing-enabled", "NO",
-                        "-test-timeouts-enabled", "NO", "-resultBundlePath", root / "Tests.xcresult"],
-                       cwd=root, check=True)
+        def exercise(name):
+            subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", spec,
+                            "-destination", "platform=macOS", "-parallel-testing-enabled", "NO",
+                            "-test-timeouts-enabled", "NO", "-resultBundlePath", root / name],
+                           cwd=root, check=True)
+
+        exercise("Tests.xcresult")
+        if reopen_test:
+            # 不关后台，不复制数据库。新客户端从 1 开始读取自己的操作，不重放前一次的按键。
+            for name in ("steps", "heartbeat.json", "client.pid"):
+                (root / name).rename(root / ("first-" + name))
+            (root / "steps").mkdir()
+            (root / "awaiting-reopen").touch(exist_ok=False)
+            for _ in range(2400):
+                if daemon.poll() is not None:
+                    raise RuntimeError("退出桌面后后台也已退出")
+                if (root / "request-reopen").is_file():
+                    exercise("Reopened.xcresult")
+                    break
+                time.sleep(0.1)
+            else:
+                raise TimeoutError("没有收到重开请求")
     finally:
         if daemon.poll() is None:
             daemon.terminate()

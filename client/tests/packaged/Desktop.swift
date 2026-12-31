@@ -94,6 +94,15 @@ final class Desktop: XCTestCase {
                     result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false
                 } else if action == "shot" {
                     try await screenshot(wk, at: file.appendingPathExtension("png"))
+                } else if action == "close-window" {
+                    let window = try XCTUnwrap(wk.window)
+                    result["before"] = window.isVisible
+                    window.performClose(nil)
+                    for _ in 0..<100 {
+                        if !window.isVisible { break }
+                        try await Task.sleep(nanoseconds: 50_000_000)
+                    }
+                    result["after"] = window.isVisible
                 } else if action == "size", let w = step["width"] as? Int, let h = step["height"] as? Int {
                     wk.window?.setContentSize(NSSize(width: max(880, min(1800, w)), height: max(640, min(1080, h))))
                 } else if action != "finish" {
