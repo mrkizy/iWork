@@ -17,7 +17,7 @@ export type Task = {
   id:Id; project:Id; root:Id; parent:Id; depth:number; title:string; goal:string; original:string; background:string;
   reason:string; write_code:boolean; prerequisites:Id[]; vendor:Id; model:string; effort:string; actual_model:string;
   workspace:{path:string;collection?:string;branch:string;base:string;target:string;dirty_source:boolean;merged:boolean};
-  status:Status; wait:"reply"|"children"|null; creator:string; created:number; ended:number|null; priority:boolean;
+  status:Status; wait:"reply"|"children"|null; creator:string; created:number; started?:number; ended:number|null; priority:boolean;
   failures:number; check_failures:number; reminded:boolean; error:string;
   usage:{input:number;output:number;cached:number;total:number};
   delivery:Id; files:FileRef[]; linked:Id; migrated:boolean; form:Id; merging:boolean; session:Id;

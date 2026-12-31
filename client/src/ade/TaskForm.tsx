@@ -80,7 +80,7 @@ export function TaskModel(p:{task:Task;close:()=>void}){
   return <ConfirmDialog title="任务模型" form confirmLabel="保存" error={error()} onCancel={p.close} onConfirm={save}>
     <div class="stack">
       <Field name="厂商" hint="任务开始后绑定厂商。模型与思考强度在下个回合生效。">
-        <ProviderSelect value={vendor()} disabled={p.task.status!=="queued"||!!p.task.session||p.task.priority}
+        <ProviderSelect value={vendor()} disabled={!(["queued","blocked"].includes(p.task.status))||!!p.task.session||p.task.started!=null||p.task.failures>0}
           onChange={s=>{setVendor(s);setModel("");setEffort("")}}/>
       </Field>
       <ModelFields vendor={vendor()} model={model()} setModel={setModel} effort={effort()} setEffort={setEffort}/>

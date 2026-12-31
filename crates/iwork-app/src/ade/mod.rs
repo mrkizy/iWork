@@ -139,9 +139,9 @@ impl<W: Workspaces> Application<'_, '_, W> {
                 let existing = self.edit.task(&id)?;
                 let vendor = optional(&arg, "vendor");
                 if !vendor.is_empty() && vendor != existing.vendor {
-                    if existing.status != Status::Queued
+                    if !matches!(existing.status, Status::Queued | Status::Blocked)
                         || !existing.session.is_empty()
-                        || existing.priority
+                        || existing.started.is_some()
                         || existing.failures > 0
                     {
                         return Err(Fault::conflict("开始执行后不能更换厂商"));

@@ -121,7 +121,11 @@ fn import(
         };
         b.projects.insert(id, project);
     }
-    let mut stmt=tx.prepare("SELECT id,kind,project_id,snapshot,updated_at FROM conversations WHERE state='active' ORDER BY updated_at,id")?;
+    let mut stmt = tx.prepare(
+        "SELECT c.id,c.kind,c.project_id,c.snapshot,c.updated_at,a.name
+         FROM conversations c LEFT JOIN assistants a ON a.id=c.assistant_id
+         WHERE c.state='active' ORDER BY c.updated_at,c.id",
+    )?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let id: String = r.get(0)?;
@@ -133,16 +137,18 @@ fn import(
         else {
             return Err(DatabaseError::Data(format!("对话 {id} 快照不是创建事件")));
         };
+        // 基线标题是在客户端派生的。空标题不等于旧版显示的是空字符串。
+        let title = if c.title.is_empty() {
+            let private_name: Option<String> = r.get(5)?;
+            private_name
+                .filter(|name| kind == "assistant_dm" && !name.is_empty())
+                .unwrap_or_else(|| "新对话".into())
+        } else {
+            c.title
+        };
         let history = messages(tx, dir, &id)?;
         if kind == "assistant_dm" {
-            b.archives.insert(
-                id.clone(),
-                Archive {
-                    id,
-                    title: c.title,
-                    at,
-                },
-            );
+            b.archives.insert(id.clone(), Archive { id, title, at });
             records.extend(history);
             continue;
         }
@@ -160,7 +166,7 @@ fn import(
             root: id.clone(),
             depth: 1,
             project,
-            title: c.title,
+            title,
             goal: original.clone(),
             original,
             write_code: true,

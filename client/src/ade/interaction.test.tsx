@@ -107,3 +107,17 @@ it("I-1 R-6：已答复的厂商选择题显示原始选项名",()=>{
   expect(screen.getByText("否")).toBeInTheDocument();
   expect(screen.queryByText("通过")).not.toBeInTheDocument();
 });
+
+it("V-4：首次续接前可为旧库未完成任务选择已登录的厂商",async()=>{
+  const b=sample(1);
+  b.tasks.t1=task(1,{migrated:true,session:"",vendor:"claude",status:"blocked",wait:"reply"});
+  const {call}=display(b);
+  click("任务树");
+  click("测试任务1");
+  click("更换模型");
+  const selector=screen.getByRole("combobox",{name:"厂商"});
+  expect(selector).toBeEnabled();
+  fireEvent.change(selector,{target:{value:"codex"}});
+  click("保存");
+  await waitFor(()=>expect(call.mock.calls.some(([,op,args])=>op==="set_model"&&args?.vendor==="codex")).toBe(true));
+});

@@ -358,3 +358,48 @@ fn o7_negation_applies_to_requested_action_not_to_unrelated_instructions() {
         assert!(retry(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn v4_migrated_task_can_choose_a_vendor_only_until_the_first_new_turn() {
+    let mut b = board();
+    b.tasks.insert(
+        "open".into(),
+        Task {
+            id: "open".into(),
+            root: "open".into(),
+            project: "A".into(),
+            migrated: true,
+            vendor: "unavailable".into(),
+            status: Status::Blocked,
+            wait: Some(Wait::Reply),
+            ..Default::default()
+        },
+    );
+    let mut e = Edit::new(&mut b, 10, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let args = |vendor: &str| json!({"id":"open","vendor":vendor});
+    assert!(a.user("set_model", args("missing"), vec![]).is_err());
+    a.user("set_model", args("v"), vec![]).unwrap();
+    assert_eq!(a.edit.task("open").unwrap().vendor, "v");
+    let other = a.edit.board.providers["v"].clone();
+    a.edit.board.providers.insert("other".into(), other);
+    let msg = a.edit.message("user", "续接", vec![]);
+    a.edit.interject("open", msg).unwrap();
+    a.edit.start("open").unwrap();
+    for _ in 0..3 {
+        a.edit.run_error("open", "no session".into()).unwrap();
+    }
+    a.edit.retry("open").unwrap();
+    assert_eq!(a.edit.task("open").unwrap().status, Status::Queued);
+    assert!(a.user("set_model", args("other"), vec![]).is_err());
+    a.user(
+        "set_model",
+        json!({"id":"open","vendor":"v","model":"example"}),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(a.edit.task("open").unwrap().model, "example");
+}

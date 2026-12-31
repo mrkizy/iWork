@@ -325,3 +325,32 @@ fn i5_outbox_never_equates_an_existing_session_with_a_delivery_receipt() {
     let reopened = TaskStore::open(&dir, 7, "a").unwrap();
     assert_eq!(reopened.load().unwrap(), b);
 }
+
+#[test]
+fn a4_legacy_untitled_uses_the_original_display_title_including_private_names() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    baseline(&dir);
+    let db = Connection::open(dir.db_path()).unwrap();
+    let legacy = pb::DomainEvent {
+        event: Some(Event::ConversationCreated(pb::ConversationCreated {
+            conversation: Some(pb::Conversation::default()),
+        })),
+    }
+    .encode_to_vec();
+    db.execute(
+        "UPDATE conversations SET snapshot=?1 WHERE id IN ('dm','c')",
+        [legacy],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE conversations SET assistant_id='a',project_id=NULL WHERE id='dm'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let b = TaskStore::open(&dir, 100, "a").unwrap().load().unwrap();
+    assert_eq!(b.tasks["c"].title, "新对话");
+    assert_eq!(b.tasks["done"].title, "对话标题");
+    assert_eq!(b.archives["dm"].title, "old");
+}

@@ -131,6 +131,9 @@ pub struct Task {
     pub wait: Option<Wait>,
     pub creator: String,
     pub created: Time,
+    /// 仅首个 ADE 回合写入。排队优先级不代表任务已经运行过。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<Time>,
     pub ended: Option<Time>,
     pub queued_at: Time,
     pub priority: bool,

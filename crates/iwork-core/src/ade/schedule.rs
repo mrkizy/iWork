@@ -152,7 +152,9 @@ impl Edit<'_> {
             return Err(Fault::conflict("任务已在执行或不可启动"));
         }
         let attempt = (self.id)();
+        let now = self.now;
         let t = self.change(id)?;
+        t.started.get_or_insert(now);
         t.attempt = attempt.clone();
         t.inflight.append(&mut t.pending);
         Ok(attempt)
