@@ -2,7 +2,7 @@
 use super::{mcp, updates::Updates};
 use crate::frame::read_frame;
 use crate::process::Pipes;
-use agent_client_protocol::v1::{ConnectionTo, schema::*};
+use agent_client_protocol::v2::{ConnectionTo, schema::*};
 use agent_client_protocol::{Agent, Client, Lines};
 use iwork_domain::ade::{Fault, Result};
 use iwork_ports::ade::{Channel, Signal};
@@ -12,6 +12,7 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 
 pub struct Wire {
+    pub connection: u64,
     pub cx: ConnectionTo<Agent>,
     pub updates: Arc<Updates>,
     _stop: oneshot::Sender<()>,
@@ -39,33 +40,46 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
                     Ok(None) => return None,
                     Err(error) => return Some((Err(error), (reader, state, channel))),
                 };
-                if let Ok(v) = serde_json::from_str::<Value>(&line)
-                    && v.get("id").is_none()
-                    && let Some(method) = v["method"].as_str()
-                {
-                    if let Err(e) = state.notice(method, &v["params"], channel.as_ref()).await {
-                        state.problem.send_replace(Some(e));
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if v.get("id").is_none()
+                        && let Some(method) = v["method"].as_str()
+                    {
+                        if let Err(e) = state.notice(method, &v["params"], channel.as_ref()).await {
+                            state.problem.send_replace(Some(e));
+                        }
+                        continue;
                     }
-                    continue;
+                    // 在读下一行之前登记表单。SDK 异步开始处理请求，idle 可能紧跟请求到达。
+                    state.request(&v);
                 }
                 return Some((Ok(line), (reader, state, channel)));
             }
         },
     );
-    let outgoing = futures::sink::unfold(stdin, |mut w, line: String| async move {
-        w.write_all(line.as_bytes()).await?;
-        w.write_all(b"\n").await?;
-        w.flush().await?;
-        Ok::<_, std::io::Error>(w)
-    });
+    let connection = super::contract::next();
+    let outgoing = futures::sink::unfold(
+        (stdin, updates.clone()),
+        move |(mut w, state), line: String| async move {
+            let tracked = state.response(&line);
+            w.write_all(line.as_bytes()).await?;
+            w.write_all(b"\n").await?;
+            w.flush().await?;
+            super::contract::sent(connection, &line);
+            if tracked {
+                state.flushed();
+            }
+            Ok::<_, std::io::Error>((w, state))
+        },
+    );
     let lines = Lines::new(Box::pin(outgoing), Box::pin(incoming));
     let (tx, rx) = oneshot::channel();
     let (stop, stopped) = oneshot::channel();
     let tools = Arc::new(tools);
     let mcp_channel = channel.clone();
     let shared = updates.clone();
+    let forms = updates.clone();
     let builder = Client
-        .v1()
+        .v2()
         .name("iwork")
         .on_receive_request(
             async move |req: RequestPermissionRequest, responder, _cx| {
@@ -88,18 +102,24 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
         .on_receive_request(
             async move |req: CreateElicitationRequest, responder, cx: ConnectionTo<Agent>| {
                 let channel = channel.clone();
+                let state = forms.clone();
                 cx.spawn(async move {
                     let value = json!(req);
-                    let result = if value["mode"] == "url" {
-                        None
+                    let answer = if value["mode"] == "url" {
+                        CreateElicitationResponse::new(ElicitationAction::Cancel)
                     } else {
-                        channel.signal(Signal::Question(value)).await.ok()
+                        channel
+                            .signal(Signal::Question(value))
+                            .await
+                            .and_then(|v| {
+                                serde_json::from_value(v)
+                                    .map_err(|_| Fault::internal("交互答复不符合 ACP 协议"))
+                            })
+                            .unwrap_or_else(|fault| {
+                                state.problem.send_replace(Some(fault));
+                                CreateElicitationResponse::new(ElicitationAction::Cancel)
+                            })
                     };
-                    let answer = result
-                        .and_then(|v| serde_json::from_value(v).ok())
-                        .unwrap_or_else(|| {
-                            CreateElicitationResponse::new(ElicitationAction::Cancel)
-                        });
                     responder.respond(answer)
                 })
             },
@@ -122,6 +142,7 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
         .await
         .map_err(|_| Fault::unavailable("建立 ACP 连接失败"))?;
     Ok(Wire {
+        connection,
         cx,
         updates,
         _stop: stop,

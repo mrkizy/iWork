@@ -1,0 +1,63 @@
+2026-12-31 UTC · ACP v2 · 隔离仓库，未修改厂商适配器
+基于 9e12f6de 的独立源码副本，使用本提交中的适配器代码及实际登录状态。
+复现顺序
+cargo clippy --locked -p iwork-agent-acp --all-targets -- -D warnings
+cargo test --locked -p iwork-agent-acp
+cargo run --locked -p iwork-agent-acp --example probe -- codex --async-form
+cargo run --locked -p iwork-agent-acp --example probe -- codex
+取消发生在 session ready 后，断言返回 Cancelled。下面不保存会话编号、工作目录和答复内容。
+
+    Finished `dev` profile [unoptimized] target(s) in 1m 24s
+    Finished `test` profile [unoptimized] target(s) in 11.91s
+test ade::activity::tests::v1_claude_auth_failure_retains_only_the_login_instruction ... ok
+test ade::mcp::r5_select_once_without_changing_future_permissions ... ok
+test ade::activity::tests::v2_errors_and_unknown_states_do_not_turn_into_success ... ok
+test ade::provider::v1_versions_are_numeric_and_follow_the_wire_minimum ... ok
+test ade::contract::tests::r2_r5_r7_contract_trace_is_structural ... ok
+test ade::activity::tests::r6_a_declined_idle_question_and_a_reply_while_running_do_not_start_phantom_turns ... ok
+test ade::activity::tests::r6_async_answer_opens_a_new_turn_after_the_first_idle ... ok
+test ade::tests::r5_r7_a_later_config_may_not_undo_an_earlier_selection ... ok
+test ade::tests::r5_r7_only_set_the_mode_by_default_and_pass_explicit_choices ... ok
+test ade::updates::tests::a3_only_meter_percentages_survive ... ok
+test ade::updates::tests::r6_background_shell_and_child_have_distinct_lifecycles ... ok
+test ade::updates::lifecycle_tests::r6_child_idle_cannot_finish_the_parent_or_replay_a_form ... ok
+test ade::updates::lifecycle_tests::r6_idle_before_background_terminal_exit_is_not_turn_completion ... ok
+test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.55s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running `target/debug/examples/probe codex --async-form`
+Claude Code 2.1.358 available=false 请先在终端登录 Claude Code
+Codex 0.180.0 available=true
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+received form, delaying answer for 15 seconds
+total tokens 14752
+quota reported = true
+total tokens 16699
+quota reported = true
+submitting one answer
+invocation iwork_get_task
+total tokens 16873
+total tokens 16929
+async question round trip passed
+    Finished `dev` profile [unoptimized] target(s) in 1.14s
+     Running `target/debug/examples/probe codex`
+Claude Code 2.1.358 available=false 请先在终端登录 Claude Code
+Codex 0.180.0 available=true
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+invocation iwork_get_task
+total tokens 14726
+quota reported = true
+total tokens 16704
+step 0 passed
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+total tokens 16860
+quota reported = true
+step 1 passed
+session ready, model=gpt-6.2-sol, options=9, efforts=6, images=true
+step 2 passed
+cargo run --locked -p iwork-agent-acp --example probe -- claude
+Claude CLI 未登录。下列真机探测失败，不计为通过。
+     Running `target/debug/examples/probe claude`
+Claude Code 2.1.358 available=false 请先在终端登录 Claude Code
+Codex 0.180.0 available=true
+session ready, model=opus, options=5, efforts=6, images=true
+Error: Fault { code: Unavailable, message: "需要通过厂商 CLI 登录", retryable: true, details: "" }

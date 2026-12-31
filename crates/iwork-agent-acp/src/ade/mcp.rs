@@ -1,5 +1,5 @@
 //! ACP 的连接就是调用身份，不开单独的工具端口。
-use agent_client_protocol::v1::schema::*;
+use agent_client_protocol::v2::schema::*;
 use iwork_ports::ade::{Channel, Signal};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ pub fn allow(options: &[PermissionOption]) -> RequestPermissionResponse {
     .map(|o| {
         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(o.option_id.clone()))
     })
-    .unwrap_or(RequestPermissionOutcome::Cancelled);
+    .unwrap_or_else(|| RequestPermissionOutcome::Cancelled(CancelledPermissionOutcome::new()));
     RequestPermissionResponse::new(outcome)
 }
 
@@ -64,4 +64,20 @@ pub async fn serve<C: Channel>(
     body["cacheScope"] = json!("private");
     body["ttlMs"] = json!(0);
     MessageMcpResponse::success(body)
+}
+
+#[test]
+fn r5_select_once_without_changing_future_permissions() {
+    let choices: Vec<PermissionOption> = serde_json::from_value(json!([
+        {"kind":"allow_always","optionId":"all","name":"always"},
+        {"kind":"reject_once","optionId":"no","name":"reject"},
+        {"kind":"allow_once","optionId":"yes","name":"allow"}
+    ]))
+    .unwrap();
+    assert_eq!(json!(allow(&choices))["outcome"]["optionId"], "yes");
+    assert_eq!(json!(allow(&choices[..1]))["outcome"]["optionId"], "all");
+    assert_eq!(
+        json!(allow(&choices[1..2]))["outcome"]["outcome"],
+        "cancelled"
+    );
 }

@@ -1,4 +1,6 @@
 //! 同一个 ACP 客户端负责两家适配器。所有厂商标识、模式和 CLI 差异留在这里。
+mod activity;
+mod contract;
 mod mcp;
 mod provider;
 mod updates;
@@ -6,9 +8,9 @@ mod wire;
 
 use crate::process::{GRACE_PERIOD, SupervisedProcess};
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v1::schema::{self as acp, *};
+use agent_client_protocol::v2::{InitializeOutcome, schema::*};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use iwork_domain::ade::{Code, Fault, Provider, Result, Usage};
+use iwork_domain::ade::{Code, Fault, Provider, Result};
 use iwork_ports::ade::{AgentPort, Channel, SessionRequest, Signal};
 pub use provider::{Adapters, VENDORS};
 use provider::{Vendor, vendor};
@@ -36,22 +38,22 @@ impl AgentPort for Adapters {
         let wire = wire::connect(pipes, channel.clone(), req.tools.clone()).await?;
         let mut failure = wire.updates.problem.subscribe();
         let work = async {
-            let id = timeout(
-                Duration::from_secs(90),
-                open(&wire, vendor, &req, channel.as_ref()),
-            )
-            .await
-            .map_err(|_| Fault::unavailable("建立厂商会话超时"))??;
+            let id = tokio::select! {
+                opened = timeout(Duration::from_secs(90), open(&wire, vendor, &req, channel.as_ref())) =>
+                    opened.map_err(|_| Fault::unavailable("建立厂商会话超时"))??,
+                _ = channel.cancelled() => return Err(Fault::new(Code::Cancelled,"建立会话已取消")),
+            };
             if req.input.is_empty() && req.images.is_empty() {
                 return Ok(());
             }
-            let run = prompt(&wire, &id, req, channel.as_ref());
+            let run = prompt(&wire, &id, req);
             tokio::pin!(run);
             tokio::select! {
+                biased;
                 r=&mut run=>r,
                 _=channel.cancelled()=>{
                     process.record().await;
-                    if wire.cx.send_notification(CancelNotification::new(id.clone())).is_err(){
+                    if wire.cx.send_notification(CancelSessionNotification::new(id.clone())).is_err(){
                         tracing::warn!("adapter closed before cancellation");
                     }
                     let _=timeout(GRACE_PERIOD,&mut run).await;
@@ -104,32 +106,32 @@ async fn open<C: Channel>(
     channel: &C,
 ) -> Result<SessionId> {
     let cx = &wire.cx;
-    let meta = serde_json::from_value::<acp::Meta>(
-        json!({"jetbrains":{"air":{"version":1,"capabilities":["asyncTasks","nativeSubagentSessions"]}}}),
-    )?;
     let caps = ClientCapabilities::new()
-        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()))
-        .meta(meta);
-    let handshake = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(caps)
-        .client_info(Implementation::new("iwork", env!("CARGO_PKG_VERSION")));
-    let init = cx
-        .send_request(handshake)
+        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()));
+    let handshake = InitializeRequest::new(
+        ProtocolVersion::V2,
+        Implementation::new("iwork", env!("CARGO_PKG_VERSION")),
+    )
+    .capabilities(caps);
+    let InitializeOutcome::Initialized(init) = cx
+        .send_initialize(handshake)
         .block_task()
         .await
-        .map_err(protocol("initialize"))?;
-    if init
-        .agent_info
-        .as_ref()
-        .is_none_or(|i| i.version != v.version)
-    {
+        .map_err(protocol("initialize"))?
+    else {
+        return Err(Fault::unavailable("适配器不支持 ACP v2，会话尚未启动"));
+    };
+    if init.info.version != v.version {
         return Err(Fault::unavailable(format!(
             "需要 {} {}",
             v.adapter, v.version
         )));
     }
-    let caps = init.agent_capabilities;
-    if caps.session_capabilities.system_prompt.is_none() && !req.prompt.is_empty() {
+    let caps = init
+        .capabilities
+        .session
+        .ok_or_else(|| Fault::unavailable("适配器缺少会话能力"))?;
+    if caps.system_prompt.is_none() && !req.prompt.is_empty() {
         return Err(Fault::unavailable("适配器不支持追加提示词"));
     }
     let prompt = (!req.prompt.is_empty()).then(|| {
@@ -141,14 +143,14 @@ async fn open<C: Channel>(
     let servers = if req.tools.is_empty() {
         vec![]
     } else {
-        if !caps.mcp_capabilities.acp {
+        if caps.mcp.as_ref().and_then(|m| m.acp.as_ref()).is_none() {
             return Err(Fault::unavailable(
                 "适配器不支持当前版本的协作工具，请升级 CLI",
             ));
         }
         vec![McpServer::Acp(McpServerAcp::new(mcp::SERVER, mcp::SERVER))]
     };
-    let (id, modes, options) = if req.session.is_empty() {
+    let (id, options) = if req.session.is_empty() {
         let new = NewSessionRequest::new(req.cwd.clone())
             .mcp_servers(servers)
             .system_prompt(prompt);
@@ -157,50 +159,25 @@ async fn open<C: Channel>(
             .block_task()
             .await
             .map_err(protocol("session/new"))?;
-        (response.session_id, response.modes, response.config_options)
+        (response.session_id, response.config_options)
     } else {
-        if !caps.load_session {
-            return Err(Fault::unavailable("适配器不支持会话续接"));
-        }
         let id = SessionId::new(req.session.clone());
-        let load = LoadSessionRequest::new(id.clone(), req.cwd.clone())
+        let load = ResumeSessionRequest::new(id.clone(), req.cwd.clone())
             .mcp_servers(servers)
             .system_prompt(prompt);
         let response = cx
             .send_request(load)
             .block_task()
             .await
-            .map_err(protocol("session/load"))?;
-        (id, response.modes, response.config_options)
+            .map_err(protocol("session/resume"))?;
+        (id, response.config_options)
     };
-    let modes = modes
-        .filter(|m| {
-            m.available_modes
-                .iter()
-                .any(|mode| mode.id.0.as_ref() == v.mode)
-        })
-        .ok_or_else(|| Fault::unavailable("厂商未提供完全权限，请检查管理员策略"))?;
     let mut current = json!(options);
-    wire.updates
-        .mode
-        .send_replace(modes.current_mode_id.0.to_string());
-    cx.send_request(SetSessionModeRequest::new(id.clone(), v.mode))
-        .block_task()
-        .await
-        .map_err(protocol("session/set_mode"))?;
-    let mut mode = wire.updates.mode.subscribe();
-    timeout(Duration::from_secs(5), mode.wait_for(|m| m == v.mode))
-        .await
-        .map_err(|_| Fault::unavailable("厂商未确认完全权限，已停止发送消息"))?
-        .map_err(|_| Fault::unavailable("权限模式确认通道关闭"))?;
-    for (key, value) in [("model", &req.model), (v.effort, &req.effort)] {
-        if value.is_empty() {
-            continue;
-        }
+    for (key, value) in config(v, req) {
         let option = SetSessionConfigOptionRequest::new(
             id.clone(),
             key,
-            SessionConfigOptionValue::value_id(value.clone()),
+            SessionConfigOptionValue::id(value.to_owned()),
         );
         let answer = cx
             .send_request(option)
@@ -208,10 +185,12 @@ async fn open<C: Channel>(
             .await
             .map_err(protocol("session/set_config_option"))?;
         current = json!(answer.config_options);
-        if updates::selection(&current, key) != Some(value.as_str()) {
+        if updates::selection(&current, key) != Some(value) {
             return Err(Fault::unavailable(format!("厂商没有接受 {key} 选择")));
         }
     }
+    verify_config(v, req, &current)?;
+    contract::verified(wire.connection);
     if !req.tools.is_empty() {
         timeout(Duration::from_secs(15), async {
             while !wire.updates.ready.load(Ordering::Acquire) {
@@ -221,7 +200,12 @@ async fn open<C: Channel>(
         .await
         .map_err(|_| Fault::unavailable("iwork 协作工具未加载，请检查同名 MCP 或 CLI 版本"))?;
     }
-    if !caps.prompt_capabilities.image && !req.images.is_empty() {
+    let images = caps
+        .prompt
+        .as_ref()
+        .and_then(|p| p.image.as_ref())
+        .is_some();
+    if !images && !req.images.is_empty() {
         return Err(Fault::invalid("当前厂商不接受图片"));
     }
     channel
@@ -232,18 +216,33 @@ async fn open<C: Channel>(
                 .into(),
             models: updates::choices(&current, "model"),
             efforts: updates::choices(&current, v.effort),
-            images: caps.prompt_capabilities.image,
+            images,
         })
         .await?;
     Ok(id)
 }
 
-async fn prompt<C: Channel>(
-    wire: &Wire,
-    id: &SessionId,
-    request: SessionRequest,
-    channel: &C,
-) -> Result<()> {
+/// 设置模式没有可选分支。仅在任务显式指定时才设置其他值。
+fn config(v: Vendor, req: &SessionRequest) -> impl Iterator<Item = (&'static str, &str)> {
+    [
+        ("mode", v.mode),
+        ("model", req.model.as_str()),
+        (v.effort, req.effort.as_str()),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+}
+
+fn verify_config(v: Vendor, req: &SessionRequest, current: &serde_json::Value) -> Result<()> {
+    for (key, expected) in config(v, req) {
+        if updates::selection(current, key) != Some(expected) {
+            return Err(Fault::unavailable(format!("厂商未保留 {key} 选择")));
+        }
+    }
+    Ok(())
+}
+
+async fn prompt(wire: &Wire, id: &SessionId, request: SessionRequest) -> Result<()> {
     let mut content = vec![ContentBlock::Text(TextContent::new(request.input))];
     for (mime, data) in request.images {
         content.push(ContentBlock::Image(ImageContent::new(
@@ -251,28 +250,53 @@ async fn prompt<C: Channel>(
             mime,
         )))
     }
-    wire.updates.live.store(true, Ordering::Release);
+    wire.updates.begin(id.0.as_ref());
     let turn = PromptRequest::new(id.clone(), content);
-    let result = wire
-        .cx
+    wire.cx
         .send_request(turn)
         .block_task()
         .await
         .map_err(protocol("session/prompt"))?;
-    if let Some(usage) = result.usage {
-        channel
-            .signal(Signal::Usage(Usage {
-                input: usage.input_tokens,
-                output: usage.output_tokens,
-                cached: usage.cached_read_tokens.unwrap_or(0),
-                total: usage.total_tokens,
-            }))
-            .await?;
+    // v2 的回执只确认消息已受理，执行结果另由 state_update 发布。
+    wire.updates.drain().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r5_r7_only_set_the_mode_by_default_and_pass_explicit_choices() {
+        for v in VENDORS {
+            let mut request = SessionRequest::default();
+            assert_eq!(config(v, &request).collect::<Vec<_>>(), [("mode", v.mode)]);
+            request.model = "chosen".into();
+            assert_eq!(
+                config(v, &request).collect::<Vec<_>>(),
+                [("mode", v.mode), ("model", "chosen")]
+            );
+            request.effort = "high".into();
+            assert_eq!(
+                config(v, &request).collect::<Vec<_>>(),
+                [("mode", v.mode), ("model", "chosen"), (v.effort, "high")]
+            );
+        }
     }
-    wire.updates.drain().await?;
-    match result.stop_reason {
-        StopReason::EndTurn => Ok(()),
-        StopReason::Cancelled => Err(Fault::new(Code::Cancelled, "厂商已停止本轮")),
-        other => Err(Fault::unavailable(format!("厂商结束本轮，原因 {other:?}"))),
+
+    #[test]
+    fn r5_r7_a_later_config_may_not_undo_an_earlier_selection() {
+        let v = VENDORS[0];
+        let req = SessionRequest {
+            model: "m".into(),
+            effort: "high".into(),
+            ..Default::default()
+        };
+        let mut result = json!([{"configId":"mode","currentValue":v.mode},{"configId":"model","currentValue":"m"},{"configId":v.effort,"currentValue":"high"}]);
+        assert!(verify_config(v, &req, &result).is_ok());
+        result[0]["currentValue"] = json!("default");
+        assert!(verify_config(v, &req, &result).is_err());
+        result[0]["currentValue"] = json!(v.mode);
+        result[1]["currentValue"] = json!("other");
+        assert!(verify_config(v, &req, &result).is_err());
     }
 }

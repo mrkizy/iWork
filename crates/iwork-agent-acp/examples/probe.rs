@@ -12,6 +12,8 @@ struct Probe {
     text: Arc<Mutex<String>>,
     calls: Arc<Mutex<usize>>,
     stop: bool,
+    delayed: bool,
+    questions: Arc<Mutex<usize>>,
 }
 impl Channel for Probe {
     async fn signal(&self, signal: Signal) -> Result<Value> {
@@ -38,6 +40,18 @@ impl Channel for Probe {
             }
             Signal::Usage(u) => println!("total tokens {}", u.total),
             Signal::Quota(q) => println!("quota reported = {}", !q.is_empty()),
+            Signal::Question(raw) if self.delayed => {
+                let fields = raw["requestedSchema"]["properties"]
+                    .as_object()
+                    .ok_or_else(|| Fault::invalid("缺少表单字段"))?;
+                assert_eq!(fields.len(), 1);
+                let name = fields.keys().next().unwrap();
+                *self.questions.lock().unwrap() += 1;
+                println!("received form, delaying answer for 15 seconds");
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                println!("submitting one answer");
+                return Ok(json!({"action":"accept","content":{(name):"CRIMSON-761"}}));
+            }
             Signal::Question(_) => return Ok(json!({"action":"decline"})),
             _ => {}
         }
@@ -45,6 +59,9 @@ impl Channel for Probe {
     }
     async fn cancelled(&self) {
         if self.stop {
+            while self.session.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
             tokio::time::sleep(Duration::from_secs(2)).await
         } else {
             std::future::pending::<()>().await
@@ -74,6 +91,27 @@ async fn main() -> Result<()> {
             .unwrap()
             .success()
     );
+    if std::env::args().nth(2).as_deref() == Some("--async-form") {
+        let p = Probe {
+            delayed: true,
+            ..Probe::default()
+        };
+        let req=SessionRequest{
+            vendor:provider,cwd:dir.path().into(),
+            prompt:"This is a test. iwork_get_task returns test task information.".into(),
+            input:"Use only your native request_user_input_async tool to ask for a color code using a single free text field. Immediately end your turn without waiting. When the answer arrives, call iwork_get_task exactly once, then reply with only the color code you received. Do not do anything else.".into(),
+            tools:vec![json!({"name":"iwork_get_task","description":"Get current task","inputSchema":{"type":"object","properties":{}}})],
+            ..SessionRequest::default()
+        };
+        tokio::time::timeout(Duration::from_secs(180), adapters.run(req, p.clone()))
+            .await
+            .map_err(|_| Fault::unavailable("表单实测超时"))??;
+        assert_eq!(*p.questions.lock().unwrap(), 1);
+        assert_eq!(*p.calls.lock().unwrap(), 1);
+        assert!(p.text.lock().unwrap().contains("CRIMSON-761"));
+        println!("async question round trip passed");
+        return Ok(());
+    }
     let mut session = String::new();
     for (step,prompt) in [
         "Call iwork_get_task exactly once. Memorize the returned word and reply with just that word. Do not use other tools.",

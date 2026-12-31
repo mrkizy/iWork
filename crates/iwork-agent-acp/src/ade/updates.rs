@@ -1,8 +1,9 @@
 //! 扩展通知与原始事件共用有序入口。加载回放不重复写入执行记录。
-use iwork_domain::ade::{Fault, Result};
+use super::activity::Activity;
+use iwork_domain::ade::{Fault, Result, Usage};
 use iwork_ports::ade::{Channel, Signal};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 
@@ -10,19 +11,61 @@ use tokio::sync::watch;
 pub struct Updates {
     pub live: AtomicBool,
     pub ready: AtomicBool,
-    pub mode: watch::Sender<String>,
-    work: watch::Sender<BTreeSet<String>>,
+    root: OnceLock<String>,
+    work: watch::Sender<Activity>,
     pub problem: watch::Sender<Option<Fault>>,
 }
 
 impl Updates {
+    pub fn begin(&self, id: &str) {
+        self.root.get_or_init(|| id.to_owned());
+        self.live.store(true, Ordering::Release);
+    }
+
+    pub fn request(&self, message: &Value) {
+        if message["method"] == "elicitation/create"
+            && message.get("id").is_some()
+            && self.live.load(Ordering::Acquire)
+        {
+            self.work
+                .send_modify(|w| w.question(&message["id"], &message["params"]));
+        }
+    }
+
+    pub fn response(&self, line: &str) -> bool {
+        if self.work.borrow().awaiting_forms()
+            && let Ok(msg) = serde_json::from_str::<Value>(line)
+        {
+            return self.work.send_if_modified(|w| w.answering(&msg));
+        }
+        false
+    }
+
+    pub fn flushed(&self) {
+        self.work.send_modify(Activity::flushed);
+    }
+
     pub async fn drain(&self) -> Result<()> {
         let mut rx = self.work.subscribe();
-        rx.wait_for(|s| s.is_empty())
-            .await
+        loop {
+            let deadline = {
+                let current = rx.borrow_and_update();
+                if let Some(result) = current.complete() {
+                    return result;
+                }
+                current.deadline()
+            };
+            let change = rx.changed();
+            match deadline {
+                Some(at) => tokio::time::timeout_at(at, change)
+                    .await
+                    .map_err(|_| Fault::unavailable("提交答复后厂商没有恢复执行，请核对会话"))?,
+                None => change.await,
+            }
             .map_err(|_| Fault::unavailable("后台活动通道中断"))?;
-        Ok(())
+        }
     }
+
     pub async fn notice<C: Channel>(
         &self,
         method: &str,
@@ -40,19 +83,13 @@ impl Updates {
         }
         let u = &params["update"];
         let kind = u["sessionUpdate"].as_str().unwrap_or_default();
-        if kind == "current_mode_update" {
-            if let Some(mode) = u["currentModeId"].as_str() {
-                self.mode.send_replace(mode.into());
-            }
-        } else if kind == "config_option_update" {
-            if let Some(mode) = selection(&u["configOptions"], "mode") {
-                self.mode.send_replace(mode.into());
-            }
-            if self.live.load(Ordering::Acquire)
-                && let Some(model) = selection(&u["configOptions"], "model")
-            {
-                channel.signal(Signal::Model(model.into())).await?;
-            }
+        let root = self.root.get().is_none_or(|id| params["sessionId"] == *id);
+        if kind == "config_option_update"
+            && root
+            && self.live.load(Ordering::Acquire)
+            && let Some(model) = selection(&u["configOptions"], "model")
+        {
+            channel.signal(Signal::Model(model.into())).await?;
         }
         if kind == "tool_call"
             && u["status"] == "failed"
@@ -67,17 +104,21 @@ impl Updates {
         if !self.live.load(Ordering::Acquire) {
             return Ok(());
         }
-        if let Some((id, alive)) = activity(u) {
-            self.work.send_modify(|work| {
-                if alive {
-                    work.insert(id);
-                } else {
-                    work.remove(&id);
-                }
-            });
+        if kind == "state_update" && root || activity(u).is_some() {
+            self.work.send_modify(|w| w.notice(u));
         }
         let text = u["content"]["text"].as_str().unwrap_or_default();
         let signal = match kind {
+            "token_usage" => {
+                let token = &u["usage"];
+                let value = |name: &str| token[name].as_u64().unwrap_or_default();
+                Signal::Usage(Usage {
+                    input: value("inputTokens"),
+                    output: value("outputTokens"),
+                    cached: value("cachedReadTokens"),
+                    total: value("totalTokens"),
+                })
+            }
             "agent_message_chunk" if !text.is_empty() => Signal::Text(text.into()),
             "agent_thought_chunk" if !text.is_empty() => Signal::Thought(text.into()),
             "tool_call" | "tool_call_update" => {
@@ -100,7 +141,7 @@ impl Updates {
     }
 }
 
-fn activity(u: &Value) -> Option<(String, bool)> {
+pub(super) fn activity(u: &Value) -> Option<(String, bool)> {
     let kind = u["sessionUpdate"].as_str()?;
     let (field, prefix) = match kind {
         "async_task_spawned" | "async_task_state_update" => ("asyncTaskId", "task"),
@@ -126,7 +167,7 @@ fn activity(u: &Value) -> Option<(String, bool)> {
     Some((format!("{prefix}:{}", u[field].as_str()?), alive))
 }
 pub fn selection<'a>(options: &'a Value, id: &str) -> Option<&'a str> {
-    options.as_array()?.iter().find(|o| o["id"] == id)?["currentValue"].as_str()
+    options.as_array()?.iter().find(|o| o["configId"] == id)?["currentValue"].as_str()
 }
 
 pub fn choices(options: &Value, id: &str) -> Vec<String> {
@@ -134,7 +175,7 @@ pub fn choices(options: &Value, id: &str) -> Vec<String> {
     if let Some(array) = options.as_array()
         && let Some(list) = array
             .iter()
-            .find(|o| o["id"] == id)
+            .find(|o| o["configId"] == id)
             .and_then(|o| o["options"].as_array())
     {
         for item in list {
@@ -185,6 +226,7 @@ fn quota(value: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeSet;
     #[test]
     fn r6_background_shell_and_child_have_distinct_lifecycles() {
         let mut open = BTreeSet::new();
@@ -203,5 +245,96 @@ mod tests {
     fn a3_only_meter_percentages_survive() {
         let raw = json!({"info":"private","meters":[{"meterId":"primary","usedPercent":7.0}]});
         assert_eq!(quota(&raw).unwrap(), "短周期余 93%");
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    struct Observer;
+    impl Channel for Observer {
+        async fn signal(&self, _: Signal) -> Result<Value> {
+            Ok(Value::Null)
+        }
+        async fn cancelled(&self) {
+            std::future::pending::<()>().await
+        }
+    }
+
+    #[tokio::test]
+    async fn r6_idle_before_background_terminal_exit_is_not_turn_completion() {
+        let updates = Updates::default();
+        updates.begin("s");
+        for event in [
+            json!({"sessionUpdate":"state_update","state":"running","background":[]}),
+            json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn",
+                 "background":[{"type":"terminal","terminalId":"x"}]}),
+        ] {
+            updates
+                .notice(
+                    "session/update",
+                    &json!({"sessionId":"s","update":event}),
+                    &Observer,
+                )
+                .await
+                .unwrap();
+            assert!(
+                timeout(Duration::from_millis(10), updates.drain())
+                    .await
+                    .is_err(),
+                "前台尚未结束或后台终端未退出时不能释放名额"
+            );
+        }
+        updates
+            .notice(
+                "session/update",
+                &json!({"sessionId":"s","update":{
+            "sessionUpdate":"state_update","state":"idle","background":[]}}),
+                &Observer,
+            )
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(1), updates.drain())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn r6_child_idle_cannot_finish_the_parent_or_replay_a_form() {
+        let updates = Updates::default();
+        updates.request(&json!({"id":0,"method":"elicitation/create"}));
+        assert!(!updates.work.borrow().awaiting_forms());
+        updates.begin("parent");
+        updates
+            .notice(
+                "session/update",
+                &json!({"sessionId":"child","update":{
+            "sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}),
+                &Observer,
+            )
+            .await
+            .unwrap();
+        assert!(updates.work.borrow().complete().is_none());
+        updates.request(&json!({"id":0,"method":"elicitation/create"}));
+        updates
+            .notice(
+                "session/update",
+                &json!({"sessionId":"parent","update":{
+            "sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}),
+                &Observer,
+            )
+            .await
+            .unwrap();
+        assert!(updates.work.borrow().complete().is_none());
+        assert!(!updates.response(r#"{"id":0,"method":"session/prompt"}"#));
+        assert!(updates.response(r#"{"id":0,"result":{"action":"decline"}}"#));
+        assert!(updates.work.borrow().complete().is_none());
+        updates.flushed();
+        assert_eq!(updates.work.borrow().complete(), Some(Ok(())));
     }
 }
