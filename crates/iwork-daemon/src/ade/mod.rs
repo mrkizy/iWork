@@ -5,7 +5,7 @@ mod ipc;
 mod runtime;
 mod signals;
 mod writer;
-pub use boot::run;
+pub(crate) use boot::run_identified;
 
 use iwork_agent_acp::ade::Adapters;
 use iwork_app::ade::{Application, project, tools};

@@ -35,27 +35,18 @@ deny_transitive = "normal_build_dev"
 [crates.iwork-ports]
 internal = ["iwork-domain"]
 direct = ["thiserror", "serde_json"]
-direct_dev = ["pollster"]
-deny_transitive = "normal_build_dev"
-
-[crates.iwork-shell]
-# Bash 语法解析，把 brush-parser 隔离在这一个 crate 里（T07 方案 3.3、ADR-T07-a）
-# serde：只用来写一个收字符串的 Serializer，走完整 AST 找命令替换（方案 3.3），纯计算
-internal = []
-direct = ["brush-parser", "serde"]
-direct_dev = ["proptest"]
+direct_dev = []
 deny_transitive = "normal_build_dev"
 
 [crates.iwork-core]
-internal = ["iwork-domain", "iwork-ports", "iwork-shell"]
-# futures-channel / futures-core：无运行时的信箱与 Stream trait，回合编排同时等多路输入用（ADR-0006）
-# sha2：亲手执行提议哈希与调用摘要（T07 方案 5.4、6.2），纯计算
-# serde_json：解析运行时给的工具输入 JSON（T07 方案 3.1），纯计算
-# tracing：日志门面，审批引擎在没有返回值的提醒路径上记错误（T07 方案 6.10.4），不带输出端
-direct = ["serde", "thiserror", "futures-channel", "futures-core", "sha2", "serde_json", "tracing"]
+internal = ["iwork-domain", "iwork-ports"]
+direct = ["serde", "serde_json"]
+direct_dev = ["proptest"]
+deny_transitive = "normal_build_dev"
 
 [crates.iwork-app]
-internal = ["iwork-core", "iwork-shell", "iwork-ports", "iwork-proto", "iwork-domain"]
+internal = ["iwork-core", "iwork-ports", "iwork-domain"]
+direct = ["serde_json"]
 
 [crates.iwork-log]
 # 后台与客户端共用的结构化日志与数据目录定位（ADR-0013）：只许 tracing 一族、serde_json，unix 上 libc（O_NOFOLLOW）
@@ -66,7 +57,7 @@ direct = ["tracing", "tracing-subscriber", "serde_json", "libc"]
 # iwork-log：数据目录的根与日志子目录在那里算（ADR-0013）
 internal = ["iwork-ports", "iwork-domain", "iwork-log", "iwork-proto"]
 direct = ["rusqlite", "sha2", "thiserror", "tracing","tempfile","serde","serde_json","prost","prost-types"]
-direct_dev = ["pollster", "proptest", "prost", "prost-reflect", "rusqlite", "tempfile", "tracing-subscriber"]
+direct_dev = ["proptest", "rusqlite"]
 transitive_exempt = ["rusqlite"]
 
 [crates.iwork-agent-acp]
@@ -93,20 +84,11 @@ transitive_exempt = ["tokio"]
 
 [crates.iwork-daemon]
 internal = [
-    "iwork-domain", "iwork-ports", "iwork-proto", "iwork-core", "iwork-shell", "iwork-app",
+    "iwork-domain", "iwork-ports", "iwork-proto", "iwork-core", "iwork-app",
     "iwork-store", "iwork-agent-acp", "iwork-vcs-git", "iwork-host", "iwork-ipc",
     "iwork-rootfs", "iwork-log",
 ]
 deny_transitive = "none"
-
-[crates.iwork-bridge-claude]
-internal = ["iwork-proto", "iwork-claude-hook"]
-transitive_exempt = ["agent-client-protocol", "tokio"]
-
-[crates.iwork-claude-hook]
-# 每次工具调用冷启动一次：只许 serde 与平台调用，不进 tokio（T06 方案 2.1）。Windows 管道在 S6 随桥接一起加 windows-sys
-internal = []
-direct = ["serde", "serde_json", "libc"]
 
 [crates.iwork-client-core]
 # iwork-log：客户端日志 client.log，和 daemon.log 同一份格式与脱敏（ADR-0013）
@@ -122,17 +104,7 @@ transitive_exempt = ["tokio"]
 internal = ["iwork-client-core", "iwork-ipc", "iwork-proto", "iwork-log"]
 transitive_exempt = ["tokio", "tauri"]
 
-[crates.iwork-fake-agent]
-internal = ["iwork-proto"]
-transitive_exempt = ["agent-client-protocol", "tokio"]
-
 [crates.iwork-bench]
 # T03：ipc 热路径基准（推送扇出、补发、快照、握手）。T11 收编其余基准时再按需加。
 internal = ["iwork-ipc", "iwork-proto"]
-transitive_exempt = ["tokio"]
-
-[crates.iwork-fake-daemon]
-# T09 假后台（方案 2.6）：真 ipc 服务端 + 订阅范围表（iwork-app::subscription，一处真值）。只在开发与测试用，
-# 发布的 iwork-client 不依赖它（check-no-dev-trust.sh 查 feature 图）。
-internal = ["iwork-ipc", "iwork-proto", "iwork-app", "iwork-core", "iwork-shell", "iwork-ports", "iwork-domain"]
 transitive_exempt = ["tokio"]

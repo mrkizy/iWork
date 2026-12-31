@@ -25,13 +25,13 @@ const HANDSHAKE_CHILD_ENV: &str = "IWORK_CLIENT_LOG_HANDSHAKE_CHILD";
 const PATH_CANARY: &str = "/Users/review/私有项目-CANARY-握手-5e2a/notes";
 /// 拨号失败的那一行（对照）。
 const DIAL_FAILED_LINE: &str = "连不上后台服务";
-/// 虚构的搜索词：只会出现在对话列表的筛选里。
+/// 虚构的搜索词：只会出现在任务列表的筛选里。
 const SEARCH_CANARY: &str = "CANARY-搜索-7c1d93";
 /// 假后台拒绝命令、查询时给的说明文字的开头（`iwork-fake-daemon` 里写死的）：后台的说明文字可能带路径，不许落盘。
 const SERVER_MESSAGE: &str = "假后台：按测试设定";
 /// 两条失败路径真的走过了的日志字样（对照）。
 const QUERY_FAILED_LINE: &str = "视图查询失败";
-const PRESENCE_REJECTED_LINE: &str = "报在看哪";
+const COMMAND_REJECTED_LINE: &str = "命令被拒绝";
 
 /// 子进程：装日志、拨一次号、打印结果后退出（日志在退出前排空）。
 #[test]
@@ -53,7 +53,8 @@ fn rejecting_child() {
 
 /// 父进程占着客户端的默认端点（接受连接、什么都不发），起子进程当客户端，读它写下的 `client.log`。
 fn run_client_against_untrusted_daemon(home: &Path, data: &Path) -> (String, String) {
-    let run = iwork_ipc::endpoint::unix_run_dir(|_| None, Some(home.to_path_buf())).unwrap();
+    let run = data.join("run");
+    std::fs::create_dir_all(data).unwrap();
     let ep = iwork_ipc::LocalEndpoint::in_run_dir(&run).unwrap();
     let Endpoint::Unix(socket) = ep.endpoint().clone() else {
         panic!("Unix 上端点是 socket");
@@ -138,74 +139,62 @@ fn client_log_records_peer_rejected_by_client() {
     assert_eq!(audits.len(), lines.len(), "{log}");
 }
 
-/// 子进程：装日志（`IWORK_LOG=debug`），连假后台；对话列表用虚构的搜索词筛选、且这条查询必出错；在看哪的命令一律被拒。
+/// 子进程：装日志（`IWORK_LOG=debug`），连假后台；任务列表用虚构的搜索词筛选、且这条查询必出错；写入命令一律被拒。
 /// 等两条失败都进了日志才退出。
 #[test]
 fn privacy_child() {
     if std::env::var_os(PRIVACY_CHILD_ENV).is_none() {
         return;
     }
-    use iwork_client_core::{App, DirectDialer, Options, ShellEvent};
-    use iwork_fake_daemon::{FakeDaemon, scenario, self_trusting_identity};
-    use iwork_proto::pb;
-    use std::time::{Duration, Instant};
-
+    use iwork_client_core::ade::Desktop;
+    use std::time::Duration;
     let _log = iwork_client_core::logging::init();
-    let log_file = std::path::PathBuf::from(std::env::var_os("IWORK_DATA_DIR").unwrap())
-        .join("logs/client.log");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     rt.block_on(async {
-        let dir = tempfile::Builder::new()
-            .prefix("iwp-")
-            .tempdir_in("/tmp")
+        let _server =
+            support::FakeDaemon::start(std::env::var_os("IWORK_DEV_ENDPOINT").unwrap().into())
+                .await
+                .unwrap();
+        let desktop = Desktop::default();
+        let client = desktop.clone();
+        let live = std::sync::Arc::new(tokio::sync::Notify::new());
+        let signal = live.clone();
+        let reader = tokio::spawn(async move {
+            client
+                .attach(move |frame| {
+                    if !frame.snapshot_json.is_empty() {
+                        signal.notify_one();
+                    }
+                    true
+                })
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(20), live.notified())
+            .await
             .unwrap();
-        let d = FakeDaemon::start(dir.path().join("d.sock")).await.unwrap();
-        d.run_scenario("conversation-basic").await.unwrap();
-        d.fail_queries(Some(Box::new(|q: &pb::Query| {
-            matches!(&q.kind, Some(pb::query::Kind::ListConversations(l))
-                if l.title_contains.as_deref() == Some(SEARCH_CANARY))
-        })));
-        d.fail_commands(Some(Box::new(|c: &pb::Command| {
-            matches!(c.kind, Some(pb::command::Kind::ReportPresence(_)))
-        })));
-        let dialer = DirectDialer::new(d.endpoint(), self_trusting_identity().unwrap(), "test");
-        let (app, effects) = App::start(dialer, Options::default());
-        std::mem::forget(effects);
-        let mut web = support::web::Web::new(app.attach().await.unwrap());
-        app.intent(pb::UiIntent {
-            kind: Some(pb::ui_intent::Kind::SetVisible(pb::SetVisible {
-                sidebar: true,
-                conversation_list: Some(pb::ConversationListQuery {
-                    project_id: scenario::PROJECT.into(),
-                    filter: SEARCH_CANARY.into(),
-                }),
-                ..Default::default()
-            })),
-        })
-        .await;
-        app.shell(ShellEvent::Focused(true));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Ok(Ok(c)) =
-                tokio::time::timeout(Duration::from_millis(300), app.next_frame(web.request()))
-                    .await
-            {
-                web.accept(&c);
-            }
-            iwork_client_core::logging::flush_global();
-            let log = std::fs::read_to_string(&log_file).unwrap_or_default();
-            if log.contains(QUERY_FAILED_LINE) && log.contains(PRESENCE_REJECTED_LINE) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "两条失败路径没都进日志：\n{log}");
-        }
+        let e = desktop
+            .query("search", "", 0, SEARCH_CANARY)
+            .await
+            .unwrap_err();
+        assert_eq!(e["message"], SERVER_MESSAGE);
+        assert_eq!(e["details"]["reason"], "initialization_required");
+        assert_eq!(e["retryable"], false);
+        let e = desktop
+            .command("say", serde_json::json!({"text":SEARCH_CANARY}), None)
+            .await
+            .unwrap_err();
+        assert_eq!(e["message"], SERVER_MESSAGE);
+        assert_eq!(e["details"]["reason"], "initialization_required");
+        assert_eq!(e["retryable"], false);
+        iwork_client_core::logging::flush_global();
+        reader.abort();
     });
 }
 
-/// 审查 1/F-1：对话列表的搜索词、后台的说明文字不落盘；失败本身照样记（对照）。
+/// 审查 1/F-1：任务列表的搜索词、后台的说明文字不落盘；失败本身照样记（对照）。
 #[test]
 fn client_log_keeps_user_text_out() {
     let tmp = tempfile::Builder::new()
@@ -216,6 +205,7 @@ fn client_log_keeps_user_text_out() {
     let out = Command::new(std::env::current_exe().unwrap())
         .args(["privacy_child", "--exact", "--nocapture"])
         .env(PRIVACY_CHILD_ENV, "1")
+        .env("IWORK_DEV_ENDPOINT", tmp.path().join("d.sock"))
         .env("IWORK_DATA_DIR", &data)
         // 连 debug 一起开：调试级别的日志也会落盘
         .env("IWORK_LOG", "debug")
@@ -236,7 +226,7 @@ fn client_log_keeps_user_text_out() {
         "对照：查询失败记了：\n{log}"
     );
     assert!(
-        log.contains(PRESENCE_REJECTED_LINE),
+        log.contains(COMMAND_REJECTED_LINE),
         "对照：命令被拒记了：\n{log}"
     );
     let leaks: Vec<&str> = log
@@ -257,7 +247,7 @@ fn handshake_child() {
     if std::env::var_os(HANDSHAKE_CHILD_ENV).is_none() {
         return;
     }
-    use iwork_client_core::{App, AppDialer, DesktopParts, Options};
+    use iwork_client_core::ade::Desktop;
     use iwork_ipc::frame::{Frame, HEADER_LEN, encode_frame};
     use iwork_proto::pb;
     use std::io::{Read, Write};
@@ -297,11 +287,7 @@ fn handshake_child() {
         .build()
         .unwrap();
     rt.block_on(async {
-        let (_app, effects) = App::start(
-            AppDialer::new(DesktopParts::new("test")),
-            Options::default(),
-        );
-        std::mem::forget(effects);
+        tokio::spawn(async { Desktop::default().attach(|_| true).await });
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;

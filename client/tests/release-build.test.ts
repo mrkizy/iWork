@@ -26,8 +26,8 @@ describe("走哪条路：只认 tauri 自己的 --help、--version，并且先�
 });
 
 describe("测试构建：--debug 与 --no-bundle 同时在才算（不出任何包；supervisor 2026-11-13 定）", () => {
-  it("e2e:webview 的构建命令原样交给 tauri CLI（叠配置层），不走发布构建的六步", () => {
-    const plan = planCommand(["build", "--debug", "--no-bundle", "--features", "e2e"], {});
+  it("本地调试的构建命令原样交给 tauri CLI（叠配置层），不走发布构建的六步", () => {
+    const plan = planCommand(["build", "--debug", "--no-bundle", "--features", "dev"], {});
     expect(plan.kind).toBe("passthrough");
     if (plan.kind !== "passthrough") return;
     expect(plan.args[0]).toBe("build");
@@ -36,7 +36,7 @@ describe("测试构建：--debug 与 --no-bundle 同时在才算（不出任何�
       "--debug",
       "--no-bundle",
       "--features",
-      "e2e",
+      "dev",
     ]);
     expect(plan.args.find((a) => a.endsWith("tauri.build.conf.json")), "叠了发布层配置").toBeDefined();
   });
@@ -48,7 +48,7 @@ describe("测试构建：--debug 与 --no-bundle 同时在才算（不出任何�
 
   it.each([
     [["build", "--debug"]],
-    [["build", "--debug", "--features", "e2e"]],
+    [["build", "--debug", "--features", "dev"]],
     [["build", "--no-bundle"]],
     [["build", "--no-bundle", "--features", "dev"]],
     [["build", "--debug", "--no-bundle", "--target", "x86_64-apple-darwin"]],

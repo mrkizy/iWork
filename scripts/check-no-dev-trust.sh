@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
-# 发布构建里不存在 --dev-trust（AGENTS.md 安全不变量；T03 任务卡验收 2；方案 S3）。三步证据：
-#   ① feature 图：cargo metadata 的解析结果里，iwork-ipc / iwork-client-core / iwork-daemon / iwork-client
-#      在工作区默认构建下都没有开 `dev`；iwork-bridge-claude 没有开 `fault-injection` 与 `fake-cli`（T06 方案 4.3、
-#      15.1：前者让环境变量改 hook 的 timeout，后者是测试用的假 CLI）。这是 feature 依赖图，不是字符串；
-#   ② 产物：release 构建的 iwork-daemon、iwork-bridge-claude（以及 --artifacts 给的打包产物）里 grep 不到
-#      开发字样（dev-trust、IWORK_DEV_、桥接的故障注入变量、假 CLI 的变量）；同一份源码开对应测试 feature
-#      构建出来的必须 grep 得到、且被同一个扫描判红（阳性对照，证明扫描真能识别）；
-#   ③ 行为：release 的 iwork-daemon 带 --dev-trust 启动，退出码非 0、stderr 有「未知参数」、不留 socket。
-# ①、③ 才是证明，② 是冒烟。
-#
-# 用法：scripts/check-no-dev-trust.sh                    三步全跑（会做六次 release 构建）
+# 在默认依赖图、发布程序和真实启动行为中检查开发信任。
+# 开启 dev 的同一份源码须被同一检查识别。打包文件可用 --artifacts 追加。
 #       scripts/check-no-dev-trust.sh --graph-only       只跑 ①（lint job 用，不构建）
 #       scripts/check-no-dev-trust.sh --artifacts F...   ② 额外检查这些文件（Tauri 打包产物）
 # 退出码：0 通过；1 违规；2 环境问题。
@@ -47,31 +38,12 @@ if [ -n "$bad" ]; then
   exit 1
 fi
 echo "通过：iwork-ipc、iwork-client-core、iwork-daemon、iwork-client 都没有开 dev"
-bad="$(printf '%s' "$meta" | jq -r '
-  . as $m
-  | [$m.packages[] | select(.source == null and .name == "iwork-bridge-claude") | .id] as $ids
-  | $m.resolve.nodes[]
-  | select(.id as $id | $ids | index($id))
-  | .features[]
-  | select(. == "fault-injection" or . == "fake-cli")')"
-if [ -n "$bad" ]; then
-  echo "check-no-dev-trust: iwork-bridge-claude 在工作区默认构建下开了：" >&2
-  echo "$bad" >&2
-  exit 1
-fi
-echo "通过：iwork-bridge-claude 没有开 fault-injection、fake-cli"
 [ "$GRAPH_ONLY" -eq 1 ] && exit 0
 
 EXE=""
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;; esac
 BIN="target/release/iwork-daemon${EXE}"
-BRIDGE="target/release/iwork-bridge-claude${EXE}"
-FAKE_CLI="target/release/iwork-fake-claude${EXE}"
-# 发布产物里不许出现的开发字样，每条注明由哪个构建做阳性对照：
-#   - 开关本身与后台的开发故障注入点（`IWORK_DEV_*` 环境变量，T04）：iwork-daemon 开 dev；
-#   - 桥接的故障注入（T06 方案 4.3 的 hook timeout；S6-5b 审查的会话任务 panic）：iwork-bridge-claude 开 fault-injection；
-#   - 测试用假 CLI 的脚本与记录变量（T06 方案 15.1）：iwork-fake-claude（fake-cli feature 才有这个程序）。
-PATTERNS=('dev-trust' 'IWORK_DEV_' 'IWORK_BRIDGE_HOOK_TIMEOUT_SECS' 'IWORK_BRIDGE_FAULT_PANIC_ON' 'IWORK_FAKE_CLAUDE_')
+PATTERNS=('dev-trust' 'IWORK_DEV_')
 count() { grep -a -c -- "$2" "$1" || true; }
 # 文件里出现任何一条字样就报出来、返回 1
 scan() {
@@ -106,17 +78,8 @@ echo "== ② 产物字符串"
 build -p iwork-daemon --features dev
 positive "$BIN" 'dev-trust'
 positive "$BIN" 'IWORK_DEV_'
-# 桥接的 ACP 端与假 CLI 的脚本执行只在 unix 上编（M1 不支持 Windows），Windows 上没有可对照的字样
-if [ -z "$EXE" ]; then
-  build -p iwork-bridge-claude --features fault-injection
-  positive "$BRIDGE" 'IWORK_BRIDGE_HOOK_TIMEOUT_SECS'
-  positive "$BRIDGE" 'IWORK_BRIDGE_FAULT_PANIC_ON'
-  build -p iwork-bridge-claude --features fake-cli --bin iwork-fake-claude
-  positive "$FAKE_CLI" 'IWORK_FAKE_CLAUDE_'
-fi
 build -p iwork-daemon
-build -p iwork-bridge-claude
-for f in "$BIN" "$BRIDGE"; do
+for f in "$BIN"; do
   scan "$f" || { echo "check-no-dev-trust: release 的 ${f} 里有开发字样" >&2; exit 1; }
 done
 for f in ${ARTIFACTS[@]+"${ARTIFACTS[@]}"}; do

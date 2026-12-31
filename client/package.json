@@ -11,7 +11,7 @@
     "dev": "vite",
     "build": "pnpm gen && vite build",
     "tauri": "node scripts/tauri.ts",
-    "e2e:webview": "node tests/e2e/webview.ts"
+    "e2e:webview": "python3 tests/packaged/smoke.py"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.16.0",

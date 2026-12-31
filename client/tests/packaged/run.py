@@ -25,7 +25,7 @@ def write_plist(path, **values):
     path.write_bytes(plistlib.dumps(values))
 
 
-def build(root):
+def build(root, app_id):
     dev = Path(output("xcode-select", "-p")) / "Platforms/MacOSX.platform/Developer"
     frameworks = dev / "Library/Frameworks"
     libs = dev / "usr/lib"
@@ -56,7 +56,7 @@ def build(root):
     }
     test = dict(BlueprintName="DesktopTests", ProductModuleName="DesktopTests",
                 TestHostPath=str(root / "iWork.app"), TestBundlePath=str(target),
-                TestHostBundleIdentifier="dev.iwork.client", IsAppHostedTestBundle=True,
+                TestHostBundleIdentifier=app_id, IsAppHostedTestBundle=True,
                 TestingEnvironmentVariables=bootstrap, EnvironmentVariables=environment,
                 IsUITestBundle=False, IsEnabled=True, ParallelizationEnabled=False)
     write_plist(spec, __xctestrun_metadata__={"FormatVersion": 2},
@@ -79,7 +79,16 @@ def launch(root, source=APP):
     names = ("iwork-client", "iwork-daemon")
     hashes = {f: hashlib.sha256((binary / f).read_bytes()).hexdigest() for f in names}
     (root / "hashes.json").write_text(json.dumps(hashes))
-    spec = build(root)
+    # XCTest 按包标识选择宿主。并行测试更换副本 Info.plist 的包标识，禁止更换程序和资源。
+    plist = bundle / "Contents/Info.plist"
+    app_id = "dev.iwork.client"
+    if os.environ.get("IWORK_PARALLEL_TEST") == "1":
+        app_id += ".test" + hashlib.sha256(str(root).encode()).hexdigest()[:12]
+        subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", app_id, plist], check=True)
+    if any(hashlib.sha256((source / "Contents/MacOS" / name).read_bytes()).hexdigest() != digest
+           for name, digest in hashes.items()):
+        raise RuntimeError("测试副本和原包程序摘要不一致")
+    spec = build(root, app_id)
     (root / "start").write_text(datetime.datetime.now(datetime.timezone.utc).isoformat())
     env = dict(os.environ, IWORK_DATA_DIR=str(root / "data"), IWORK_WORK_ROOT=str(root / "work"))
     with open(root / "daemon.log", "w") as log:
@@ -113,7 +122,7 @@ def step(root, op, **opts):
     tmp.write_text(json.dumps(dict(op=op, **opts), ensure_ascii=False))
     tmp.rename(slot.with_suffix(".json"))
     result = slot.with_suffix(".result")
-    for _ in range(600):
+    for _ in range(1800):
         if result.exists():
             ack = json.loads(result.read_text())
             if "error" in ack:

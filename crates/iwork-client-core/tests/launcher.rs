@@ -3,6 +3,7 @@
 //! 对端身份，Linux 上要对整个测试程序算 SHA-256，耗时随构建大小与机器负载变；放进预算里量，测的就是
 //! 机器快不快，不是拉起逻辑。
 #![cfg(unix)]
+mod support;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -120,7 +121,7 @@ impl Spawn for FakeSpawn {
 struct World {
     dir: tempfile::TempDir,
     ctl: Arc<Ctl>,
-    _daemon: Option<iwork_fake_daemon::FakeDaemon>,
+    _daemon: Option<support::FakeDaemon>,
 }
 
 impl World {
@@ -135,12 +136,12 @@ impl World {
             ..Default::default()
         });
         let daemon = if with_daemon {
-            let d = iwork_fake_daemon::FakeDaemon::start(dir.path().join("d.sock"))
+            let d = support::FakeDaemon::start(dir.path().join("d.sock"))
                 .await
                 .unwrap();
             let real = iwork_client_core::launcher::IpcConnect {
                 endpoint: d.endpoint(),
-                own: iwork_fake_daemon::self_trusting_identity().unwrap(),
+                own: support::self_trusting_identity().unwrap(),
                 cfg: ClientConfig::new(pb::ClientKind::Desktop, "t"),
             };
             *ctl.real.lock().unwrap() = Some(real.connect().await.expect("和假后台握手"));
@@ -634,7 +635,7 @@ fn insecure_run_dir_reports_environment_error() {
     let run = dir.path().join("run");
     std::fs::create_dir(&run).unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o777)).unwrap();
-    let own = iwork_fake_daemon::self_trusting_identity().unwrap();
+    let own = support::self_trusting_identity().unwrap();
     match iwork_client_core::launcher::for_run_dir(
         &run,
         &own,

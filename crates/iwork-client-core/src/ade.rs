@@ -45,8 +45,23 @@ impl Default for Desktop {
 }
 
 async fn request(c: &Client, body: pb::request::Body) -> Result<pb::response::Body> {
-    match c.request(body).await.map_err(fault)?.body {
-        Some(pb::response::Body::Error(e)) => Err(failure(e)),
+    let read = matches!(body, pb::request::Body::Query(_));
+    let body = match c.request(body).await {
+        Ok(response) => response.body,
+        Err(iwork_ipc::client::ClientError::Server(error)) => {
+            Some(pb::response::Body::Error(error))
+        }
+        Err(transport) => return Err(fault(transport)),
+    };
+    match body {
+        Some(pb::response::Body::Error(e)) => {
+            if read {
+                tracing::warn!(code = e.code, "视图查询失败");
+            } else {
+                tracing::warn!(code = e.code, "命令被拒绝");
+            }
+            Err(failure(e))
+        }
         Some(body) => Ok(body),
         None => Err(fault("后台回包缺少正文")),
     }
@@ -71,7 +86,6 @@ async fn query(
         };
         let body = pb::request::Body::Query(pb::Query {
             kind: Some(pb::query::Kind::Ade(q)),
-            ..Default::default()
         });
         let pb::response::Body::Result(pb::QueryResult {
             seq,
@@ -156,7 +170,10 @@ impl Desktop {
             let mut delay = 250;
             loop {
                 let result = match dialer.dial().await {
-                    Err(e) => Err(fault(describe(e))),
+                    Err(e) => {
+                        tracing::warn!("连不上后台服务");
+                        Err(fault(describe(e)))
+                    }
                     Ok((client, incoming)) => {
                         delay = 250;
                         self.listen(client, incoming, &send).await

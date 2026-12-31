@@ -40,3 +40,19 @@ it("A-2：剪贴板文件名和内容同时送达桌面，超限在读取前拒�
   expect(f.arrayBuffer).toHaveBeenCalledTimes(1);
   expect(upload).toHaveBeenCalledTimes(1);
 });
+it("A-1：未纳管文件夹的错误详情保留一键初始化，修改路径要重新检测",async()=>{
+  const {call}=display();
+  click("项目");
+  fireEvent.click(screen.getByText("添加项目"));
+  const path=screen.getByLabelText("目录路径");
+  fireEvent.input(path,{target:{value:"/tmp/empty"}});
+  call.mockRejectedValueOnce({code:"INVALID_ARGUMENT",message:"需要初始化",details:{reason:"initialization_required"}});
+  click("添加");
+  await screen.findByRole("button",{name:"初始化并添加"});
+  fireEvent.input(path,{target:{value:"/tmp/second"}});
+  expect(screen.queryByRole("button",{name:"初始化并添加"})).not.toBeInTheDocument();
+  call.mockRejectedValueOnce({code:"INVALID_ARGUMENT",message:"需要初始化",details:{reason:"initialization_required"}});
+  click("添加");
+  fireEvent.click(await screen.findByRole("button",{name:"初始化并添加"}));
+  await waitFor(()=>expect(call.mock.calls.some(([,op,args])=>op==="init_project"&&args?.path==="/tmp/second")).toBe(true));
+});

@@ -6,8 +6,6 @@
 //! `crash_child`，它一直提交直到被杀，每拿到一个 `Ok` 就往 stdout 写一行 `ACK <id> <first> <last>`。
 //! 库建在系统临时目录，测试结束自动删除。
 
-mod support;
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -15,10 +13,28 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iwork_domain::event::{ConversationCreated, DomainEvent, ProjectAdded};
-use iwork_ports::store::StoragePort;
-use iwork_store::DataDir;
-use support::*;
+use iwork_domain::ade::{Board, Message, Record, Task};
+use iwork_ports::ade::{Commit, Journal};
+use iwork_proto::pb::domain_event::Event;
+use iwork_store::{DataDir, ade::TaskStore};
+use serde_json::json;
+
+struct Env {
+    dir: DataDir,
+    _temp: tempfile::TempDir,
+}
+impl Env {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        Self {
+            dir: DataDir::from_root(temp.path().to_owned()),
+            _temp: temp,
+        }
+    }
+    fn open(&self) -> TaskStore {
+        TaskStore::open(&self.dir, 0, "v").unwrap()
+    }
+}
 
 const CHILD_ENV: &str = "IWORK_STORE_CRASH_CHILD";
 const ROUND_ENV: &str = "IWORK_STORE_CRASH_ROUND";
@@ -32,23 +48,47 @@ fn command_number(round: u64, writer: u64, k: u64) -> u128 {
     u128::from(round) * 10_000_000 + u128::from(writer) * 1_000_000 + u128::from(k) + 1
 }
 
-fn events_for(n: u128) -> Vec<DomainEvent> {
-    // 1–2 条事件：多事件命令才测得出「半个事务」
-    let mut events: Vec<DomainEvent> = vec![
-        ProjectAdded {
-            project: project(n),
-        }
-        .into(),
-    ];
-    if n.is_multiple_of(2) {
-        events.push(
-            ConversationCreated {
-                conversation: project_conversation(n, n),
-            }
-            .into(),
-        );
-    }
-    events
+fn cmd_id(n: u128) -> String {
+    format!("ade-kill-{n}")
+}
+
+// 每次生成一条任务事件、一条输入记录和一条 outbox。工作线程并发提交互不相交的行。
+fn submit(store: &mut TaskStore, n: u128) -> (u64, u64) {
+    let mut next = Board::default();
+    let key = cmd_id(n);
+    let msg = Message {
+        id: key.clone(),
+        role: "user".into(),
+        text: format!("question {n}"),
+        at: 1,
+        ..Default::default()
+    };
+    let task = Task {
+        id: key.clone(),
+        root: key.clone(),
+        title: format!("test {n}"),
+        goal: msg.text.clone(),
+        depth: 1,
+        pending: vec![msg.clone()],
+        ..Default::default()
+    };
+    next.tasks.insert(key.clone(), task);
+    let r = store
+        .commit(Commit {
+            key: &key,
+            actor: "user",
+            at: 1,
+            answer: &json!({"id":key}),
+            previous: &Board::default(),
+            current: &next,
+            records: &[Record {
+                task: key.clone(),
+                message: msg,
+            }],
+        })
+        .unwrap();
+    assert!(!r.replayed);
+    (r.first, r.last)
 }
 
 /// 子进程怎么跑：正常是一直提交直到被杀；另外两种只给对照测试用，模拟「子进程没进提交循环就退了」。
@@ -70,19 +110,10 @@ fn crash_child() {
     if mode == MODE_EXIT_BEFORE_READY {
         return;
     }
-    let env = Env::new();
     let dir = DataDir::from_root(PathBuf::from(root));
-    let codec = Arc::new(iwork_app::codec::ProtoEventCodec);
-    let store = Arc::new(
-        iwork_store::SqliteStore::open(
-            &dir,
-            codec.clone(),
-            Arc::new(iwork_store::SqliteProjector::new(codec)),
-            env.clock.clone(),
-            Env::config(),
-        )
-        .expect("子进程打开存储"),
-    );
+    let store = Arc::new(std::sync::Mutex::new(
+        TaskStore::open(&dir, 0, "v").unwrap(),
+    ));
     let out = Arc::new(std::sync::Mutex::new(std::io::stdout()));
     {
         let mut out = out.lock().unwrap();
@@ -99,11 +130,9 @@ fn crash_child() {
                 // 一直提交，直到被父进程杀掉
                 for k in 0..u64::MAX {
                     let n = command_number(round, w, k);
-                    let mut req = cmd(n, events_for(n));
-                    req.outbox = vec![outbox("t", &n.to_le_bytes())];
-                    let r = block(store.commit(req)).expect("提交");
+                    let (first, last) = submit(&mut store.lock().unwrap(), n);
                     let mut out = out.lock().unwrap();
-                    writeln!(out, "ACK {n} {} {}", r.first_seq.0, r.last_seq.0).unwrap();
+                    writeln!(out, "ACK {n} {first} {last}").unwrap();
                     out.flush().unwrap();
                 }
             })
@@ -310,7 +339,7 @@ fn child_that_exits_early_is_not_counted_as_a_round() {
 
 /// 重启后的断言；`full` 时再加重建逐表比对。返回 `MAX(seq)`。
 fn verify(env: &Env, acked: &BTreeMap<u128, (u64, u64)>, full: bool) -> i64 {
-    let db = env.db();
+    let db = env.dir.db_path();
     // 重启：打开存储（走协议门、迁移、next_seq 的启动路径）
     let store = env.open();
     let conn = rusqlite::Connection::open(&db).unwrap();
@@ -339,7 +368,7 @@ fn verify(env: &Env, acked: &BTreeMap<u128, (u64, u64)>, full: bool) -> i64 {
         .unwrap();
     for (n, (first, last)) in acked {
         let row: (i64, i64) = stmt
-            .query_row([cmd_id(*n).to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([cmd_id(*n)], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap_or_else(|e| panic!("已确认的命令 {n} 不见了：{e}"));
         assert_eq!(row, (*first as i64, *last as i64), "命令 {n}");
     }
@@ -347,10 +376,18 @@ fn verify(env: &Env, acked: &BTreeMap<u128, (u64, u64)>, full: bool) -> i64 {
     // 没有半个事务：每条记下的命令，事件数、outbox 条数都完整；没有不属于任何命令的事件
     let broken: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM commands c \
-             LEFT JOIN (SELECT command_id, COUNT(*) AS n FROM events GROUP BY command_id) e USING (command_id) \
-             LEFT JOIN (SELECT command_id, COUNT(*) AS n FROM outbox GROUP BY command_id) o USING (command_id) \
-             WHERE COALESCE(e.n, 0) <> c.last_seq - c.first_seq + 1 OR COALESCE(o.n, 0) <> 1",
+            "SELECT COUNT(*) FROM commands c
+             LEFT JOIN events e ON e.seq = c.first_seq
+             LEFT JOIN events f ON f.seq = c.last_seq
+             LEFT JOIN ade_results a ON a.command_id=c.command_id
+             LEFT JOIN ade_outbox o ON c.command_id=o.id
+             LEFT JOIN ade_records r ON c.last_seq=r.seq
+             LEFT JOIN ade_tasks t ON c.command_id=t.id
+             WHERE c.command_id LIKE 'ade-kill-%' AND (
+                e.command_id IS NOT c.command_id OR f.command_id IS NOT c.command_id OR
+                c.last_seq <> c.first_seq+1 OR o.task IS NOT c.command_id
+                OR r.task IS NOT c.command_id OR t.seq IS NOT c.first_seq
+                OR a.command_id IS NULL OR o.delivery IS NOT 'queued')",
             [],
             |r| r.get(0),
         )
@@ -366,25 +403,66 @@ fn verify(env: &Env, acked: &BTreeMap<u128, (u64, u64)>, full: bool) -> i64 {
         .unwrap();
     assert_eq!(orphan, 0, "有事件不属于任何已提交的命令");
 
-    // 投影与事件一致：项目数 = ProjectAdded 事件数；重建后逐表相同
-    let projects: i64 = conn
-        .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
-        .unwrap();
-    let added: i64 = conn
+    let totals: (i64, i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*) FROM events WHERE type = 'project_added'",
+            "SELECT (SELECT COUNT(*) FROM ade_tasks), (SELECT COUNT(*) FROM ade_records),
+       (SELECT COUNT(*) FROM ade_outbox), (SELECT COUNT(*) FROM ade_results),
+       (SELECT COUNT(*) FROM commands)",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .unwrap();
-    assert_eq!(projects, added);
+    let num = (max - 1) / 2;
+    assert_eq!(max, 1 + 2 * num);
+    assert_eq!(totals, (num, num, num, num + 1, num + 1));
     if full {
-        let online = dump_projections(&db);
-        block(store.rebuild_projections()).unwrap();
-        assert_eq!(dump_projections(&db), online, "投影与事件重放结果不一致");
+        // 独立重放全部事件，比对每一条任务行、执行记录、投递正文和幂等返回值。
+        let mut rebuilt = Board::default();
+        let mut cursor = 0;
+        let mut records = 0;
+        while cursor < max as u64 {
+            let page = store.replay(cursor, max as u64, 512).unwrap();
+            assert!(!page.is_empty());
+            for ev in page {
+                assert_eq!(ev.seq, cursor + 1);
+                cursor = ev.seq;
+                let Some(Event::AdeChanged(p)) = ev.event.unwrap().event else {
+                    panic!("未知事件")
+                };
+                match p.collection.as_str() {
+                    "settings" => rebuilt.settings = serde_json::from_slice(&p.value_json).unwrap(),
+                    "tasks" => {
+                        rebuilt
+                            .tasks
+                            .insert(p.id, serde_json::from_slice(&p.value_json).unwrap());
+                    }
+                    "records" => {
+                        records += 1;
+                        let rec: Record = serde_json::from_slice(&p.value_json).unwrap();
+                        assert_eq!(
+                            rebuilt.tasks[&p.id].pending.as_slice(),
+                            std::slice::from_ref(&rec.message)
+                        );
+                        let data: Vec<u8> = conn
+                            .query_row("SELECT data FROM ade_outbox WHERE id=?1", [&p.id], |r| {
+                                r.get(0)
+                            })
+                            .unwrap();
+                        assert_eq!(
+                            serde_json::from_slice::<Message>(&data).unwrap(),
+                            rec.message
+                        );
+                        assert_eq!(store.history(&p.id, 0, 2).unwrap(), [(cursor, rec)]);
+                        let saved = store.receipt(&p.id).unwrap().unwrap();
+                        assert!(saved.replayed);
+                        assert_eq!(saved.answer, json!({"id":p.id}));
+                    }
+                    _ => panic!("意外的投影"),
+                }
+            }
+        }
+        assert_eq!(records, num);
+        assert_eq!(rebuilt, store.load().unwrap());
     }
-    drop(stmt);
-    drop(conn);
-    store.close().unwrap();
     max
 }

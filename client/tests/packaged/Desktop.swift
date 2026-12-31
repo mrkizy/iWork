@@ -51,7 +51,8 @@ final class Desktop: XCTestCase {
             guard let a = lhs?[.systemFileNumber] as? NSNumber, let b = rhs?[.systemFileNumber] as? NSNumber else {return false}
             return a == b && (lhs?[.systemNumber] as? NSNumber) == (rhs?[.systemNumber] as? NSNumber)
         }
-        guard Bundle.main.bundleIdentifier == "dev.iwork.client",
+        guard let identifier = Bundle.main.bundleIdentifier,
+              identifier == "dev.iwork.client" || identifier.hasPrefix("dev.iwork.client.test"),
               samePath(host.path, "iWork.app"),
               samePath(env["IWORK_DATA_DIR"], "data"),
               samePath(env["IWORK_WORK_ROOT"], "work")

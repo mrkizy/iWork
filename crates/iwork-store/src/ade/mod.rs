@@ -1,6 +1,8 @@
 //! ADE 持久层。一个写者拥有连接，工作线程与订阅读者从不共享事务。
 mod files;
 mod migration;
+mod preflight;
+pub use preflight::{Incompatible, preflight};
 mod projection;
 pub use files::Files;
 

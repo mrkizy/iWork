@@ -78,11 +78,7 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) async fn run(
-        mut self,
-        mut rx: mpsc::Receiver<Event>,
-        shutdown: CancellationToken,
-    ) -> Result<()> {
+    pub(super) fn recover(&mut self) -> Result<()> {
         let checkpoints = self.db.checkpoints()?;
         self.change(|e| {
             e.records.extend(checkpoints);
@@ -91,7 +87,14 @@ impl Writer {
                 project.missing = !Path::new(&project.path).is_dir();
             }
             Ok(())
-        })?;
+        })
+    }
+
+    pub(super) async fn run(
+        mut self,
+        mut rx: mpsc::Receiver<Event>,
+        shutdown: CancellationToken,
+    ) -> Result<()> {
         self.detect();
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -104,7 +107,7 @@ impl Writer {
                     if refresh.elapsed()>=Duration::from_secs(10){
                         refresh=Instant::now();
                         let changes=self.board.projects.values().filter(|p|!p.removed&&p.missing==Path::new(&p.path).is_dir()).map(|p|p.id.clone()).collect::<Vec<_>>();
-                        if !changes.is_empty(){self.change(|e|{for key in changes{let p=e.board.projects.get_mut(&key).unwrap();p.missing=!p.missing;}Ok(())})?;}
+                        if !changes.is_empty(){self.change(|e|{for key in changes{let p=e.board.projects.get_mut(&key).unwrap();p.missing = !p.missing;}Ok(())})?;}
                     }
                 }
                 event=rx.recv()=>{

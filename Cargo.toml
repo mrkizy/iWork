@@ -25,10 +25,7 @@ protox = "0.10"
 serde_json = "1"
 thiserror = "2"
 ulid = { version = "3", default-features = false }
-# 本机时区（锚点的时间文字：今天显示时刻，更早显示日期）；已经经 gix-date 在依赖图里，同一版本
-jiff = "0.2.41"
 proptest = "1"
-pollster = "1"
 tauri = "=2.12.5"
 tauri-plugin-global-shortcut = "=2.4.1"
 # 客户端 macOS 上的 Dock 角标与跳动、退出菜单的 Option 替换项（T09 步 5a）：没有窗口时只能经 NSApp 做。
@@ -42,7 +39,6 @@ rfd = { version = "=0.17.2", default-features = false, features = ["gtk3", "comm
 agent-client-protocol = "5.1"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
-futures-channel = "0.3"
 futures-core = "0.3"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
@@ -51,8 +47,6 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_Diagnostics_ToolHelp"] }
 base64 = "0.22"
 getrandom = "0.3"
-# Bash 语法解析，只许 iwork-shell 用（T07 方案 3.3、ADR-T07-a）
-brush-parser = "0.4"
 tauri-build = "2.7"
 tokio-util = { version = "0.7", features = ["codec"] }
 # 读 git 仓库（gitoxide）。只开 status（含 dirwalk、index、blob-diff），不要默认的网络与 CLI 便利功能
@@ -62,8 +56,6 @@ dunce = "1"
 # 读 `.iwork/project.toml`；只要解析，不要写出与 serde 派生
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 tracing = "0.1"
-# 按字素簇截字：对话自动标题（技术设计 9.0a）、锚点摘录（T09 方案 2.9）
-unicode-segmentation = "1"
 sha2 = "0.10"
 hex = "0.4"
 core-foundation-sys = "0.8"
@@ -74,7 +66,6 @@ iwork-proto = { path = "crates/iwork-proto" }
 iwork-domain = { path = "crates/iwork-domain" }
 iwork-ports = { path = "crates/iwork-ports" }
 iwork-core = { path = "crates/iwork-core" }
-iwork-shell = { path = "crates/iwork-shell" }
 iwork-app = { path = "crates/iwork-app" }
 iwork-store = { path = "crates/iwork-store" }
 iwork-log = { path = "crates/iwork-log" }
@@ -83,13 +74,7 @@ iwork-vcs-git = { path = "crates/iwork-vcs-git" }
 iwork-rootfs = { path = "crates/iwork-rootfs" }
 iwork-host = { path = "crates/iwork-host" }
 iwork-ipc = { path = "crates/iwork-ipc" }
-iwork-claude-hook = { path = "crates/iwork-claude-hook" }
 iwork-client-core = { path = "crates/iwork-client-core" }
-iwork-fake-daemon = { path = "crates/iwork-fake-daemon" }
-
-# hook 每次工具调用都冷启动一次，体积与启动时间进基准（T06 方案 2.3、第 14 节）
-[profile.release.package.iwork-claude-hook]
-opt-level = "s"
 
 # 调试构建也优化 sha2：Linux 上运行映像与对端身份都是对整个可执行文件算 SHA-256，调试构建的后台约 150 MB，
 # 不优化时算一次约 7s（优化后约 0.5s），并行的真进程测试会一起超时（T04 组 3，CI 实测）。

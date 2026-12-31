@@ -1,12 +1,6 @@
-//! 版本控制端口（技术设计 8.1）。核心不写任何版本控制工具的特例，差异收在实现里。
-//! 这里只有 M1 用到的方法；M2 的方法由需要它的卡加。
-
+//! 版本控制端口，项目注册和变更查询共用。
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-
-use iwork_domain::event::ChangeSummary;
-
 /// 实现自报的能力。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VcsCapabilities {
@@ -101,14 +95,6 @@ pub enum PathKind {
     ExecutableFile,
     Symlink,
     Submodule,
-}
-
-/// 一趟回合编排自己的改动探针（T10a 方案 D10）：开始时的样子已经拍在里面，收尾时问它这一趟期间变了什么。
-/// 编排不知道版本控制：它只拿到一个摘要或者没有。
-pub trait ChangeProbe: Send + Sync {
-    /// 这一趟期间的改动摘要；给不出来（版本控制报错、读数额度用完）返回 `None`。调用方限时等，到时丢掉
-    /// 这个 future，所以实现不能把要收尾的工作挂在它上面。
-    fn summary(&self) -> Pin<Box<dyn Future<Output = Option<ChangeSummary>> + Send + '_>>;
 }
 
 /// 克隆进度。

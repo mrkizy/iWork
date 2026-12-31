@@ -9,13 +9,10 @@ publish.workspace = true
 [dependencies]
 iwork-domain.workspace = true
 iwork-ports.workspace = true
-iwork-proto.workspace = true
 agent-client-protocol = { workspace = true, features = ["unstable_end_turn_token_usage", "unstable_mcp_over_acp"] }
 tokio.workspace = true
 serde_json.workspace = true
 futures.workspace = true
-prost.workspace = true
-prost-types.workspace = true
 base64.workspace = true
 sysinfo.workspace = true
 tracing.workspace = true

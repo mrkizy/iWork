@@ -4,18 +4,29 @@ use pb::domain_event::Event;
 use serde_json::json;
 use std::fs;
 
-const VERSION: &str = "3";
+pub(super) const VERSION: u32 = 3;
+pub(super) fn has_schema(db: &Connection) -> Db<bool> {
+    let existing: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !existing
+        && db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
+            r.get::<_, bool>(0)
+        })?
+    {
+        return Err(DatabaseError::Data("不是 iWork 数据库，拒绝写入".into()));
+    }
+    Ok(existing)
+}
 pub(super) fn install(
     db: &mut Connection,
     dir: &DataDir,
     now: Time,
     default_vendor: &str,
 ) -> Db<()> {
-    let existing: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
-        [],
-        |r| r.get(0),
-    )?;
+    let existing = has_schema(db)?;
     if existing {
         let read = |k: &str| {
             db.query_row("SELECT value FROM meta WHERE key=?1", [k], |r| {
@@ -29,9 +40,9 @@ pub(super) fn install(
                 "不兼容的数据库协议 {protocol}"
             )));
         }
-        match version.as_str() {
+        match version.parse().unwrap_or_default() {
             VERSION => return Ok(()),
-            "1" | "2" => {}
+            1 | 2 => {}
             _ => return Err(DatabaseError::Data(format!("不支持的数据库版本 {version}"))),
         }
         let backup = dir
@@ -71,7 +82,7 @@ pub(super) fn install(
     )?;
     tx.execute(
         "INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?1),('protocol_major',?2)",
-        params![VERSION, iwork_proto::PROTOCOL_MAJOR.to_string()],
+        params![VERSION.to_string(), iwork_proto::PROTOCOL_MAJOR.to_string()],
     )?;
     tx.execute(
         "INSERT OR IGNORE INTO meta(key,value) VALUES('created_at',?1)",

@@ -1,1 +1,1 @@
-//! 性能基准（`cargo bench -p iwork-bench`）。T11 在 `benches/` 下填实现。
+//! 应用、存储和本机 IPC 基准。
