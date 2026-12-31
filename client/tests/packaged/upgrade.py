@@ -72,6 +72,17 @@ def inspect(path, host):
         assert new.execute("SELECT state FROM approvals").fetchall() == [("voided",)]
         assert new.execute("SELECT state_kind FROM user_actions").fetchall() == [("voided",)]
         assert new.execute("SELECT state FROM outbox").fetchall() == [("cancelled",)]
+        invalidated = ["approvals", "user_actions", "outbox"]
+        pending = "SELECT decision FROM agents_md_drafts"
+        if n == 14:  # 早期的无草稿样本，可再次核对其回退结果。
+            assert not old.execute(pending).fetchall()
+            assert not new.execute(pending).fetchall()
+        else:
+            assert n == 15
+            assert old.execute(pending).fetchall() == [(None,)]
+            assert backup.execute(pending).fetchall() == [(None,)]
+            assert new.execute(pending).fetchall() == [("discard",)]
+            invalidated.append("agents_md_drafts")
         tasks = [json.loads(row[0]) for row in new.execute("SELECT value FROM ade_tasks")]
         archives = [json.loads(row[0]) for row in new.execute(
             "SELECT value FROM ade_projection WHERE collection='archives'")]
@@ -84,7 +95,7 @@ def inspect(path, host):
                               match_original_and_backup=True, integrity="ok", migrated=len(tasks),
                               statuses=sorted(t["status"] for t in tasks), private=len(archives),
                               workspaces=sum(bool(t["workspace"]["path"]) for t in tasks),
-                              invalidated=["approvals", "user_actions", "outbox"], migrations=1)))
+                              invalidated=invalidated, migrations=1)))
 
 
 def rollback(path, host):

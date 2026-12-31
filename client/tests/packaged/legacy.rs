@@ -1,5 +1,6 @@
 //! 在基线 c25ae20 的独立副本中编译，使用原写线程、编码器和投影器生成升级输入。
 mod support;
+use iwork_domain::common::ArtifactArea;
 use iwork_domain::event::*;
 use iwork_domain::turn::TurnState;
 use iwork_ports::store::StoragePort;
@@ -79,10 +80,16 @@ fn write_legacy_copy() {
     block(store.commit(cmd(
         3,
         vec![
-        change(TurnState::Running, TurnState::WaitingApproval),
-        ApprovalRequested { approval: approval(42, 20, 10) }.into(),
-        UserActionProposed { card: card(51, 20, 10) }.into(),
-    ],
+            change(TurnState::Running, TurnState::WaitingApproval),
+            ApprovalRequested { approval: approval(42, 20, 10) }.into(),
+            UserActionProposed { card: card(51, 20, 10) }.into(),
+            AgentsMdDraftProposed {
+                card_id: jid(60),
+                project_id: pid(1),
+                content_artifact: artifact(7, ArtifactArea::Artifacts),
+            }
+            .into(),
+        ],
     )))
     .unwrap();
     store.close().unwrap();
@@ -93,8 +100,15 @@ fn write_legacy_copy() {
         .unwrap()
         .execute("VACUUM INTO ?1", [dest.to_str().unwrap()])
         .unwrap();
-    assert_eq!(scalar(&dest, "SELECT COUNT(*) FROM events"), 14);
+    assert_eq!(scalar(&dest, "SELECT COUNT(*) FROM events"), 15);
     assert_eq!(scalar(&dest, "SELECT COUNT(*) FROM messages"), 4);
+    assert_eq!(
+        scalar(
+            &dest,
+            "SELECT COUNT(*) FROM agents_md_drafts WHERE decision IS NULL"
+        ),
+        1
+    );
 }
 
 #[test]
