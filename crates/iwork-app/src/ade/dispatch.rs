@@ -316,7 +316,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
             "iwork_cancel_task" | "iwork_retry_task" => {
                 let task = required(&args, "task")?;
                 let cancel = name == "iwork_cancel_task";
-                if !intent::requested(&idea.original.text, cancel) {
+                if !intent::requested(self.edit.board, task, &idea.original.text, cancel) {
                     return Err(Fault::invalid("用户未明确要求该操作"));
                 }
                 if cancel {

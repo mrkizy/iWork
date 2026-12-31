@@ -280,45 +280,69 @@ fn t6_t7_topic_reply_does_not_ask_parent_to_poll() {
     assert!(message.contains("结束本轮") && message.contains("自动") && message.contains("轮询"));
 }
 
-fn try_dispatch_action(text: &str, op: &str) -> Result<Status> {
+fn dispatch_named_action(text: &str, op: &str, target: &str) -> Result<Status> {
     let mut b = board();
-    let key = "target";
-    b.tasks.insert(
-        key.into(),
-        Task {
-            id: key.into(),
-            project: "A".into(),
-            root: key.into(),
-            title: "待取消的草稿".into(),
-            status: if op == "iwork_retry_task" {
-                Status::Failed
-            } else {
-                Status::Queued
+    for (key, title, parent) in [
+        ("target", "待取消的草稿", ""),
+        ("pronoun", "它", ""),
+        ("arch", "桥洞长命令", ""),
+        ("follow", "桥洞后续", ""),
+        ("watch", "表盘终止准备", ""),
+        ("child", "桥面交付", "arch"),
+        ("first", "同一个标题", ""),
+        ("second", "同一个标题", ""),
+        ("format", "执行，停止。重试？", ""),
+    ] {
+        b.tasks.insert(
+            key.into(),
+            Task {
+                id: key.into(),
+                title: title.into(),
+                project: "A".into(),
+                root: if parent.is_empty() { key } else { parent }.into(),
+                parent: parent.into(),
+                depth: if parent.is_empty() { 1 } else { 2 },
+                status: if op == "iwork_retry_task" {
+                    Status::Failed
+                } else {
+                    Status::Queued
+                },
+                ..Default::default()
             },
-            ..Default::default()
-        },
-    );
+        );
+    }
     let mut edit = Edit::new(&mut b, 7, new_id);
     let mut a = Application {
         edit: &mut edit,
         spaces: &NoIo,
     };
     let output = a.user("submit_idea", json!({"text":text}), vec![])?;
-    let message_id = output["message_id"].as_str().unwrap();
-    a.edit.board.reception.current = message_id.into();
-    a.tool(
+    let msg = output["message_id"].as_str().unwrap();
+    a.edit.board.reception.current = msg.into();
+    let before = a.edit.board.clone();
+    let action = a.tool(
         ORCHESTRATOR,
         op,
-        json!({"message_id":message_id,"task":key}),
+        json!({"message_id":msg,"task":target}),
         vec![],
-    )?;
-    Ok(a.edit.task(key)?.status)
+    );
+    if action.is_err() {
+        assert_eq!(a.edit.board, &before);
+    } else {
+        for (id, t) in &before.tasks {
+            if id != target && !(op == "iwork_cancel_task" && t.parent == target) {
+                assert_eq!(a.edit.task(id)?, t);
+            }
+        }
+    }
+    action?;
+    Ok(a.edit.task(target)?.status)
 }
 
 #[test]
 fn o7_negation_applies_to_requested_action_not_to_unrelated_instructions() {
-    let cancel = |text| try_dispatch_action(text, "iwork_cancel_task");
-    let retry = |text| try_dispatch_action(text, "iwork_retry_task");
+    let cancel = |text| dispatch_named_action(text, "iwork_cancel_task", "target");
+    let retry = |text| dispatch_named_action(text, "iwork_retry_task", "target");
     assert_eq!(cancel("取消 FromLocal 项目中尚未结束的「待取消的草稿」任务。只取消这一项，保留草稿文件，不要创建其他任务。").unwrap(),Status::Cancelling);
     assert_eq!(
         cancel("不要开新任务，请取消 target。").unwrap(),
@@ -532,4 +556,51 @@ fn o5_i5_r6_home_form_recovery_uses_the_right_idea_without_repeating_dispatch() 
     assert_eq!(prompt(&current).matches("原想法标记35321").count(), 1);
     assert!(!prompt(&later).contains("原想法标记35321"));
     assert!(board.tasks.is_empty());
+}
+
+#[test]
+fn o7_explicit_action_does_not_extend_to_a_different_named_task() {
+    let cancel = |text, task| dispatch_named_action(text, "iwork_cancel_task", task);
+    let retry = |text, task| dispatch_named_action(text, "iwork_retry_task", task);
+    let exact = "我确定现在取消 Paper14 的任务「桥洞长命令」。不要重试它，也不要改任何其他任务，尤其不要取消桥洞后续或表盘终止准备。";
+    assert_eq!(
+        cancel("请只取消桥洞后续，不要取消任何其他任务。", "follow").unwrap(),
+        Status::Cancelling
+    );
+    assert!(cancel("请只取消桥洞长命令，不要取消任何其他任务。", "arch").is_err());
+    assert_eq!(cancel(exact, "arch").unwrap(), Status::Cancelling);
+    assert!(cancel(exact, "follow").is_err());
+    assert!(cancel(exact, "watch").is_err());
+    assert!(retry(exact, "arch").is_err());
+
+    assert_eq!(
+        cancel(
+            "别取消「表盘终止准备」，请取消「执行，停止。重试？」。",
+            "format"
+        )
+        .unwrap(),
+        Status::Cancelling
+    );
+    assert_eq!(
+        retry("重试桥洞长命令，不要重试桥洞后续。", "arch").unwrap(),
+        Status::Queued
+    );
+    assert_eq!(
+        retry("Please retry arch, don't retry follow or watch.", "arch").unwrap(),
+        Status::Queued
+    );
+    assert!(retry("重试桥洞长命令，不要重试桥洞后续。", "follow").is_err());
+
+    for (text, target) in [
+        ("取消桥洞长命令，别取消桥面交付。", "arch"),
+        ("取消「桥洞长命令」，不要取消它。", "arch"),
+        ("取消「桥洞长命令」，不要取消「桥洞长命令」。", "arch"),
+        ("取消桥洞长命令，不要取消桥洞后续或未指明的任务。", "arch"),
+        ("取消桥洞长命令，不要取消同一个标题。", "arch"),
+        ("取消「同一个标题」，不要取消桥洞长命令。", "first"),
+        ("能否取消桥洞长命令？不要取消桥洞后续。", "arch"),
+        ("取消它，但不要取消桥洞后续。", "arch"),
+    ] {
+        assert!(cancel(text, target).is_err(), "{text}");
+    }
 }
