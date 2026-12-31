@@ -117,6 +117,15 @@ def launch(root, source=APP):
     root.mkdir()
     for name in ("work", "data", "steps"):
         (root / name).mkdir()
+    if seed := os.environ.get("IWORK_TEST_FIXTURE"):
+        # 仅接收已停写的合成测试样本。绝不直接在原库上做升级或压力测试。
+        original = Path(seed).resolve(strict=True)
+        db = original / "iwork.db"
+        if not (original / ".synthetic-fixture").is_file() or not db.is_file() or db.is_symlink():
+            raise ValueError("未标记的测试样本")
+        if any(original.glob("iwork.db-*")):
+            raise ValueError("只接受已关闭且检查点完成的测试样本")
+        shutil.copyfile(db, root / "data/iwork.db")
     rev = os.environ.get("IWORK_TEST_COMMIT", "HEAD")
     with open(root / "commit", "w") as dest:
         dest.write(output("git", "-C", REPO, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}") + "\n")
