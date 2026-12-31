@@ -50,9 +50,7 @@ it("A-2：任务插话接收拖放，脚本生成的空粘贴不会触发系统�
   drop({ files: [file] });
   expect(screen.getByText(file.name)).toBeInTheDocument();
   call.mockClear();
-  const platform = vi
-    .spyOn(navigator, "platform", "get")
-    .mockReturnValue("Linux aarch64");
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux aarch64");
   try {
     fireEvent.paste(input, { clipboardData: { types: [], files: [] } });
     expect(call).not.toHaveBeenCalled();

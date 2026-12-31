@@ -22,9 +22,7 @@ it("O-7：重连后再收到总入口的下一条消息时保留前文，持久�
   const task = "query";
   const table = "\n\n|名称|状态|\n|---|---|\n|北港|排队中|";
   const send = (role: string, messageId: string, text: string) =>
-    patch(
-      create(AdeViewPatchSchema, { deltas: [{ task, messageId, role, text }] }),
-    );
+    patch(create(AdeViewPatchSchema, { deltas: [{ task, messageId, role, text }] }));
   send("tool", "t", "查索引");
   send("agent", "a", table);
   send("subagent", "s", "内部说明");

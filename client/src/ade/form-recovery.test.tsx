@@ -78,8 +78,6 @@ it.each(["answered", "withdrawn"] as const)(
     expect(screen.getByText("用于正面")).toBeInTheDocument();
     expect(screen.getByText(/月牙、阳伞/)).toBeInTheDocument();
     expect(screen.getByText(/北区、南区/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "提交答复" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "提交答复" })).not.toBeInTheDocument();
   },
 );
