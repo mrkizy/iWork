@@ -47,3 +47,8 @@ message AdeViewPatch {
   string diagnostic = 5;
 }
 
+// 粘贴从 WebView 到原生桌面的载荷，不经过本机套接字。
+message AdePastedFile {
+  string name = 1;
+  bytes data = 2;
+}

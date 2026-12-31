@@ -1,8 +1,8 @@
 // WebView 统一出口。原始载荷和通道均经 Tauri 自身的 IPC。
 import { Channel,invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { fromBinary } from "@bufbuild/protobuf";
-import { AdeViewPatchSchema,type AdeViewPatch } from "../gen/iwork/v1/ade_pb";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { AdePastedFileSchema, AdeViewPatchSchema,type AdeViewPatch } from "../gen/iwork/v1/ade_pb";
 import type {FileRef} from "../ade/model";
 
 type Command = "attach"|"upload"|"ui_intent";
@@ -19,13 +19,16 @@ export function json<T>(data:Uint8Array):T{return JSON.parse(utf8.decode(data)) 
 export interface Transport {
   call<T>(action:string,op:string,args?:Args):Promise<T>;
   file(ref:FileRef):Promise<Uint8Array>;
-  upload(bytes:Uint8Array):Promise<FileRef>;
+  upload(bytes:Uint8Array,name:string):Promise<FileRef>;
   attach(onFrame:(patch:AdeViewPatch)=>void,onFocus:()=>void,onDrop:(d:{directory?:string;files?:FileRef[]})=>void,error:(e:unknown)=>void):Promise<()=>void>;
 }
 export const transport:Transport={
   async call(action,op,args={}){return json(bytes(await native("ui_intent",{action,op,args})))},
   async file(ref){return bytes(await native("ui_intent",{action:"query",op:"file",args:{keyword:JSON.stringify(ref)}}))},
-  async upload(data){return await native("upload",data) as FileRef},
+  async upload(data,name){
+    const file=create(AdePastedFileSchema,{name,data});
+    return await native("upload",toBinary(AdePastedFileSchema,file)) as FileRef;
+  },
   async attach(onFrame,onFocus,onDrop,error){
     const events=new Channel<unknown>();
     events.onmessage=(data)=>{

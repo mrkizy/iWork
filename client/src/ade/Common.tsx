@@ -112,7 +112,11 @@ export function createAttachments(){
     const items=Array.from(e.clipboardData?.files??[]);
     if(!items.length)return;
     e.preventDefault();
-    void load(()=>Promise.all(items.map(async f=>v.io.upload(new Uint8Array(await f.arrayBuffer())))));
+    if(items.some(f=>f.size>20*1024*1024)){
+      v.message("单个附件不能超过 20 MB");
+      return;
+    }
+    void load(()=>Promise.all(items.map(async f=>v.io.upload(new Uint8Array(await f.arrayBuffer()),f.name))));
   }
   createEffect(()=>{
     const d=v.dropped();

@@ -31,15 +31,11 @@ fn attach(app: tauri::AppHandle, client: State<'_, Desktop>, events: Channel<Res
 
 #[tauri::command]
 async fn upload(client: State<'_, Desktop>, request: Request<'_>) -> Result<Value> {
-    let name = request
-        .headers()
-        .get("x-filename")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("clipboard.png");
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err(fault("缺少文件内容"));
     };
-    client.upload(name, bytes.clone()).await
+    let pasted = iwork_proto::pb::AdePastedFile::decode(bytes.as_slice()).map_err(fault)?;
+    client.upload(&pasted.name, pasted.data.to_vec()).await
 }
 
 #[tauri::command]

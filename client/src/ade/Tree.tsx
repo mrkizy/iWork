@@ -98,9 +98,11 @@ function Canvas(p:{root:NodeInfo;nodes:Map<string,NodeInfo>}){
   const items=createMemo(()=>visible(scene(),box(),zoom()));
   let area!:HTMLDivElement;
   let frame=0;
+  function readViewport(){
+    measure({x:area.scrollLeft,y:area.scrollTop,w:area.clientWidth,h:area.clientHeight});
+  }
   function refresh(){
-    cancelAnimationFrame(frame);
-    frame=requestAnimationFrame(()=>measure({x:area.scrollLeft,y:area.scrollTop,w:area.clientWidth,h:area.clientHeight}));
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;readViewport()});
   }
   const [marked,highlight]=createSignal("");
   function center(id:string){
@@ -108,7 +110,7 @@ function Canvas(p:{root:NodeInfo;nodes:Map<string,NodeInfo>}){
     if(!area||!row)return;
     area.scrollLeft=Math.max(0,(row.x+CARD.width/2)*zoom()-area.clientWidth/2);
     area.scrollTop=Math.max(0,(row.y+CARD.height/2)*zoom()-area.clientHeight/2);
-    refresh();
+    readViewport();
   }
   function locate(id:string){
     const map=new Map(folds());
@@ -128,7 +130,7 @@ function Canvas(p:{root:NodeInfo;nodes:Map<string,NodeInfo>}){
     const targetX=(area.scrollLeft+x)*next/was-x;
     const targetY=(area.scrollTop+y)*next/was-y;
     scale(next);
-    area.scrollLeft=targetX;area.scrollTop=targetY;refresh();
+    area.scrollLeft=targetX;area.scrollTop=targetY;readViewport();
   }
   let drag:{x:number;y:number;left:number;top:number}|undefined;
   return <section class="canvas-wrap">
