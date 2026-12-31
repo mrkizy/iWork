@@ -168,15 +168,12 @@ impl Edit<'_> {
         let t = self.change(id)?;
         t.failures = 0;
         t.attempt.clear();
-        if !t.pending.is_empty() {
-            if !t.delivery.is_empty() {
-                self.finish_delivery(id, "superseded")?;
-                self.change(id)?.delivery.clear()
-            }
-            return Ok(());
-        }
+        // 交付回执已成功。排入的输入由检查完成时统一核对，不能直接丢弃这次交付。
         if !t.delivery.is_empty() {
             return self.move_to(id, Action::Submit);
+        }
+        if !t.pending.is_empty() {
+            return Ok(());
         }
         if pending(self.board, id) {
             return self.move_to(id, Action::WaitReply);
@@ -186,9 +183,16 @@ impl Edit<'_> {
         }
         if !self.task(id)?.reminded {
             self.change(id)?.reminded = true;
+            let reason = if self.board.deliveries.values().any(|d| d.task == id) {
+                "尚未收到新的交付"
+            } else {
+                "尚未收到交付"
+            };
             self.system(
                 id,
-                "尚未收到交付。做完请调用 iwork_submit_result，需要拍板请调用 iwork_send_letter。",
+                format!(
+                    "{reason}。做完请调用 iwork_submit_result，需要拍板请调用 iwork_send_letter。"
+                ),
             )
         } else {
             self.confirm(

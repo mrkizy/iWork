@@ -150,8 +150,12 @@ impl Edit<'_> {
         self.change(id)?.validation = None;
         self.change(id)?.check_failures = 0;
         if !self.task(id)?.pending.is_empty() {
+            let number = self.delivery_mut(id)?.number;
             self.finish_delivery(id, "superseded")?;
-            return self.move_to(id, Action::Rework);
+            self.move_to(id, Action::Rework)?;
+            return self.system(id,format!(
+                "第 {number} 次交付已保存。还有新消息未处理，请核对最新要求，再用 iwork_submit_result 重新提交。"
+            ));
         }
         if independent(self.board, self.task(id)?) {
             self.move_to(id, Action::Ready)?;

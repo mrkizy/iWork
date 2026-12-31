@@ -742,3 +742,55 @@ fn t9_ac10_check_interrupted_after_user_selection_requires_a_new_decision() {
     assert_eq!(e.board.letters[&letter].state, LetterState::Answered);
     assert!(next_work(e.board, &BTreeSet::new()).is_none());
 }
+
+#[test]
+fn t13_t7_new_input_never_silently_discards_a_successful_delivery() {
+    // 插话可能在同回合提交之前、提交之后或检查期间到达。
+    for when in 0..3 {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 8, next);
+        let id = active(&mut e);
+        let input = e.message("user", "补充说明", vec![]);
+        if when == 0 {
+            e.interject(&id, input.clone()).unwrap();
+        }
+        let first = e.submit(&id, &delivery(), vec![]).unwrap();
+        if when == 1 {
+            e.interject(&id, input.clone()).unwrap();
+        }
+        e.end_turn(&id).unwrap();
+        assert_eq!(e.task(&id).unwrap().status, Status::Validating);
+        e.begin_check(&id).unwrap();
+        if when == 2 {
+            e.interject(&id, input.clone()).unwrap();
+        }
+        let evidence = Evidence {
+            checks: "校验通过".into(),
+            ..Default::default()
+        };
+        e.passed(&id, evidence).unwrap();
+        let t = e.task(&id).unwrap();
+        assert_eq!(t.status, Status::Queued);
+        assert_eq!(t.check_failures, 0);
+        assert_eq!(t.pending.iter().filter(|m| m.id == input.id).count(), 1);
+        assert!(t.pending.iter().any(|m| m.role == "system"
+            && m.text.contains("第 1 次交付")
+            && m.text.contains("重新提交")));
+        let saved = &e.board.deliveries[&first];
+        assert_eq!(saved.outcome, "superseded");
+        assert_eq!(saved.checks, "校验通过");
+        assert!(e.board.letters.is_empty());
+        e.start(&id).unwrap();
+        e.end_turn(&id).unwrap();
+        let reminder = input_text(&e.task(&id).unwrap().pending);
+        assert!(!reminder.contains("尚未收到交付"));
+        assert!(reminder.contains("新的交付"));
+        e.start(&id).unwrap();
+        deliver(&mut e, &id);
+        e.passed(&id, Evidence::default()).unwrap();
+        assert_eq!(e.task(&id).unwrap().status, Status::ReviewReady);
+        assert_eq!(e.board.deliveries.len(), 2);
+        assert_eq!(e.board.letters.len(), 1);
+        assert_ne!(e.task(&id).unwrap().delivery, first);
+    }
+}

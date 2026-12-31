@@ -69,3 +69,38 @@ it("I-9：文件不可读时显示原因，重试成功时旧错误消失", asyn
   await screen.findByText("+change");
   expect(screen.queryByText(/文件读取失败/)).not.toBeInTheDocument();
 });
+
+it("T-13：保留检查期间收到插话的交付，说明原因和再次提交的状态", () => {
+  const b = sample(1);
+  b.deliveries.prev = {
+    id: "prev",
+    task: "t1",
+    number: 1,
+    created: 1,
+    outcome: "superseded",
+    conclusion: "已列出八项",
+    checks: "运行通过",
+    verify: "命令检查",
+    revision: "",
+    remaining: "无",
+    changes: "无",
+    files: [],
+    diff: null,
+  };
+  b.deliveries.next = {
+    ...b.deliveries.prev,
+    id: "next",
+    number: 2,
+    created: 2,
+    outcome: "review",
+    conclusion: "补充以后有九项",
+  };
+  display(b);
+  click("任务树");
+  click("测试任务1");
+  click("交付");
+  expect(screen.getByText("有新消息，本次交付已保留")).toBeInTheDocument();
+  expect(screen.getByText("等待验收")).toBeInTheDocument();
+  expect(screen.getByText("已列出八项")).toBeInTheDocument();
+  expect(screen.getByText("补充以后有九项")).toBeInTheDocument();
+});
