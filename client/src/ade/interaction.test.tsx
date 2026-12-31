@@ -76,3 +76,34 @@ it("R-6 I-10：总入口厂商问题归入选择信，带标题的多选逐项�
     id:"f",answer:expect.objectContaining({action:"accept",fields:{hold:true,zones:["test"]}}),
   })));
 });
+
+it("R-6 I-2：不回答不会提交编辑了一半的表单或厂商默认值",async()=>{
+  const b=sample(1);
+  b.letters.f={id:"f",task:"t1",kind:"form",state:"pending",source:"runtime",title:"手册语言",created:1,
+    answer:null,answered_at:null,files:[],body:{message:"手册使用哪种语言",requestedSchema:{properties:{
+      extra:{title:"补充说明",type:"string"},locale:{title:"语言",type:"string",default:"zh",enum:["zh","en"]}
+    }}}};
+  const {call}=display(b);
+  click(/收件箱/);
+  fireEvent.input(screen.getByLabelText("补充说明"),{target:{value:"写到一半"}});
+  click("不回答");
+  await waitFor(()=>expect(call).toHaveBeenCalledWith("command","reply",expect.objectContaining({
+    id:"f",answer:expect.objectContaining({action:"decline",fields:null}),
+  })));
+});
+
+it("I-1 R-6：已答复的厂商选择题显示原始选项名",()=>{
+  const b=sample(1);
+  b.letters.f={id:"f",task:"t1",kind:"form",state:"answered",source:"runtime",title:"文档选项",created:1,
+    answer:{action:"accept",fields:{locale:"en",footer:false},files:[],text:"",selected:[]},answered_at:2,files:[],
+    body:{message:"手册使用哪种语言",requestedSchema:{properties:{
+      locale:{title:"手册语言",type:"string",oneOf:[{const:"zh",title:"中文"},{const:"en",title:"英文"}]},
+      footer:{title:"页脚",type:"boolean"}
+    }}}};
+  display(b);
+  click(/收件箱/);
+  click("全部");
+  expect(screen.getByText("英文")).toBeInTheDocument();
+  expect(screen.getByText("否")).toBeInTheDocument();
+  expect(screen.queryByText("通过")).not.toBeInTheDocument();
+});

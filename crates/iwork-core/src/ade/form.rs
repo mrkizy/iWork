@@ -38,6 +38,15 @@ fn accepts(spec: &Value, v: &Value) -> bool {
     }
 }
 
+fn blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(a) => a.is_empty(),
+        Value::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
 pub(super) fn validate(schema: &Value, fields: &Value) -> Result<()> {
     let data = fields
         .as_object()
@@ -47,13 +56,13 @@ pub(super) fn validate(schema: &Value, fields: &Value) -> Result<()> {
         .ok_or_else(|| Fault::invalid("厂商表单缺少属性"))?;
     if let Some(required) = schema["required"].as_array() {
         for key in required.iter().filter_map(Value::as_str) {
-            if data
-                .get(key)
-                .is_none_or(|v| v.is_null() || v == "" || v.as_array().is_some_and(Vec::is_empty))
-            {
+            if data.get(key).is_none_or(blank) {
                 return Err(Fault::invalid(format!("请填写 {key}")));
             }
         }
+    }
+    if !props.is_empty() && data.values().all(blank) {
+        return Err(Fault::invalid("请选择或填写答复，也可以点「不回答」。"));
     }
     for (name, v) in data {
         if !props.get(name).is_some_and(|spec| accepts(spec, v)) {

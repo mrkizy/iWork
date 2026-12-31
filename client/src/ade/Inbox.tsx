@@ -12,7 +12,7 @@ const actions:Table<string>={yes:"同意",no:"不同意",accept:"通过",merge:"
 function category(l:Letter){
   if(l.kind!=="form")return l.kind;
   const properties=Object.values(l.body.requestedSchema?.properties??{});
-  return properties.some(f=>f.type==="array"||f.enum||f.oneOf)?"choice":"confirm";
+  return properties.some(f=>f.type==="array"||f.enum||f.oneOf||f.anyOf)?"choice":"confirm";
 }
 export function Inbox(){
   const v=useView();
@@ -82,30 +82,46 @@ export function Inbox(){
   </div>;
 }
 
+function options(schema?:FormField){
+  return schema?.oneOf??schema?.anyOf??schema?.enum?.map((value,i)=>({const:value,title:schema?.enumNames?.[i]??value}))??[];
+}
+
+function fieldText(field:FormField|undefined,value:unknown):string{
+  if(Array.isArray(value))return value.map(item=>fieldText(field?.items,item)).join("、");
+  if(typeof value==="boolean")return value?"是":"否";
+  return options(field).find(o=>o.const===value)?.title??String(value??"");
+}
+
 function Answered(p:{l:Letter;answer:Answer}){
   const names=()=>p.answer.selected.map(i=>p.l.body.options?.[i]?.name??p.l.body.topics?.[i]?.title).join("、");
+  const form=()=>p.l.kind==="form"&&p.answer.action==="accept";
+  const fields=()=>p.l.body.requestedSchema?.properties;
   return <section class="receipt answered">
     <div class="row"><strong>你的答复</strong><time>{time(p.l.answered_at??0)}</time></div>
-    <p class="prose">{[actions[p.answer.action],names(),p.answer.text].filter(Boolean).join("　")}</p>
-    <Show when={p.answer.fields}><pre>{JSON.stringify(p.answer.fields,null,2)}</pre></Show>
+    <Show when={form()} fallback={<p class="prose">{[actions[p.answer.action],names(),p.answer.text].filter(Boolean).join("　")}</p>}>
+      <dl class="facts">
+        <For each={Object.entries(p.answer.fields??{})} fallback={<dd>已确认</dd>}>{([k,v])=>
+          <><dt>{fields()?.[k]?.title||k}</dt><dd class="prose">{fieldText(fields()?.[k],v)}</dd></>
+        }</For>
+      </dl>
+    </Show>
     <Files items={p.answer.files} preview/>
   </section>;
 }
 
 function FormInput(p:{name:string;field:FormField;required:boolean;set:(value:unknown)=>void;value:unknown}){
   const f=()=>p.field;
-  const options=(schema?:FormField)=>schema?.oneOf??schema?.anyOf??schema?.enum?.map((value,i)=>({const:value,title:schema?.enumNames?.[i]??value}))??[];
   const choices=()=>options(f());
   const included=(s:string)=>Array.isArray(p.value)&&p.value.includes(s);
   return <Field name={(f().title||p.name)+(p.required?" *":"")} hint={f().description}>
     <Switch fallback={<input class="iw-input" value={String(p.value??"")} required={p.required} minLength={f().minLength} maxLength={f().maxLength}
       onInput={e=>p.set(e.currentTarget.value)}/>}>
-      <Match when={choices().length}><select class="iw-select" value={String(p.value??"")} onChange={e=>p.set(e.currentTarget.value)}>
+      <Match when={choices().length}><select class="iw-select" value={String(p.value??"")} onChange={e=>p.set(e.currentTarget.value||undefined)}>
         <option value="">请选择</option><For each={choices()}>{o=><option value={o.const} selected={p.value===o.const}>{o.title}</option>}</For>
       </select></Match>
       <Match when={f().type==="boolean"}><input type="checkbox" checked={!!p.value} onChange={e=>p.set(e.currentTarget.checked)}/></Match>
       <Match when={f().type==="integer"||f().type==="number"}>
-        <input type="number" class="iw-input" step={f().type==="integer"?1:"any"} min={f().minimum} max={f().maximum} value={String(p.value??"")} onInput={e=>p.set(e.currentTarget.valueAsNumber)}/>
+        <input type="number" class="iw-input" step={f().type==="integer"?1:"any"} min={f().minimum} max={f().maximum} value={String(p.value??"")} onInput={e=>p.set(e.currentTarget.value===""?undefined:e.currentTarget.valueAsNumber)}/>
       </Match>
       <Match when={f().type==="array"}><select class="iw-select" multiple onChange={e=>p.set(Array.from(e.currentTarget.selectedOptions).map(o=>o.value))}>
         <For each={options(f().items)}>{o=><option value={o.const} selected={included(o.const)}>{o.title}</option>}</For>
@@ -138,7 +154,7 @@ function LetterView(p:{id:string;after:()=>void}){
   async function submit(value=action(),chosen=selected()){
     if(!can()||busy()||a.pending())return;
     if(value==="return"&&!text().trim()){fail("退回时请填写意见。");input?.focus();return}
-    const answer={action:value,text:text(),selected:chosen,fields:kind()==="form"?fields():null};
+    const answer={action:value,text:text(),selected:chosen,fields:kind()==="form"&&value==="accept"?fields():null};
     waiting(true);fail("");
     try{
       await v.cmd("reply",{id:p.id,answer,files:a.files()});

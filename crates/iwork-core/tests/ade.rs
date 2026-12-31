@@ -551,3 +551,63 @@ fn r4_r6_recover_a_form_answer_waiting_for_a_slot_once() {
     e.end_turn(&id).unwrap();
     assert!(e.task(&id).unwrap().unconfirmed.is_empty());
 }
+
+#[test]
+fn r6_optional_choices_need_content_or_an_explicit_decline() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let id = active(&mut e);
+    let key = e.insert_letter(
+        &id,
+        Kind::Form,
+        "手册语言".into(),
+        json!({"requestedSchema":{"type":"object","properties":{
+            "language":{"type":"string","enum":["zh","en"]},
+            "extra":{"type":"string"},
+            "list":{"type":"array","items":{"enum":["one","two"]}},
+            "optional":{"type":"boolean"},"copies":{"type":"integer"}
+        }}}),
+        vec![],
+        "runtime",
+    );
+    *e.form(&id).unwrap() = key.clone();
+    for fields in [
+        json!({}),
+        json!({"extra":"   "}),
+        json!({"list":[]}),
+        json!({"extra":"", "list":[]}),
+    ] {
+        assert!(
+            e.reply(
+                &key,
+                Answer {
+                    fields,
+                    ..answer("accept")
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(e.board.letters[&key].state, LetterState::Pending);
+    }
+    for fields in [
+        json!({"copies":0}),
+        json!({"optional":false}),
+        json!({"extra":"French"}),
+        json!({"language":"zh"}),
+    ] {
+        let mut variant = e.board.clone();
+        let mut edit = Edit::new(&mut variant, 2, next);
+        let result = edit
+            .reply(
+                &key,
+                Answer {
+                    fields: fields.clone(),
+                    ..answer("accept")
+                },
+            )
+            .unwrap();
+        assert_eq!(result.form.unwrap()["content"], fields);
+    }
+    let declined = e.reply(&key, answer("decline")).unwrap();
+    assert_eq!(declined.form.unwrap()["action"], "decline");
+}
