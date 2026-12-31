@@ -104,3 +104,29 @@ it("T-13：保留检查期间收到插话的交付，说明原因和再次提交
   expect(screen.getByText("已列出八项")).toBeInTheDocument();
   expect(screen.getByText("补充以后有九项")).toBeInTheDocument();
 });
+
+it("T-13 I-3：尚在运行的回合中断不会被标成检查中断", () => {
+  const b = sample(1);
+  b.deliveries.draft = {
+    id: "draft",
+    task: "t1",
+    number: 1,
+    created: 1,
+    outcome: "interrupted",
+    conclusion: "提交了初稿",
+    checks: "",
+    verify: "比对原文",
+    revision: "",
+    remaining: "无",
+    changes: "",
+    files: [],
+    diff: null,
+  };
+  display(b);
+  click("任务树");
+  click("测试任务1");
+  click("交付");
+  expect(screen.getByText("提交了初稿")).toBeInTheDocument();
+  expect(screen.queryByText("检查中断")).not.toBeInTheDocument();
+  expect(screen.getByText("回合中断，尚未开始检查")).toBeInTheDocument();
+});

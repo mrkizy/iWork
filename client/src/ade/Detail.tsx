@@ -27,7 +27,7 @@ const outcomes: Record<string, string> = {
   merged: "已合入",
   accepted: "已通过",
   returned: "已退回",
-  interrupted: "检查中断",
+  interrupted: "回合中断，尚未开始检查",
   superseded: "有新消息，本次交付已保留",
 };
 const roleNames: Record<string, string> = {
