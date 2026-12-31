@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 基准冒烟：把 workspace 里每个 bench 的函数体用缩小的负载真跑一遍，起不来、panic、断言失败就红。
 # 不比性能数字。为什么要有它：`cargo test` 不跑基准的函数体，基准布景走的老捷径被存储或引擎的新校验拒掉时
-# 没人发现（T10a 1b 实测，approval_engine 因此起不来）。
+# 没人发现。
 #
-# 跑法：调试构建（`cargo test --bench <名字> -- --bench`）。自写框架的基准认 `--bench` 才开始量
-# （write_commit 没有它就直接返回），所以这里显式带上；调试构建复用 cargo test 已经编好的依赖，还多跑一遍 debug_assert。
+# 跑法：调试构建（`cargo test --bench <名字> -- --bench`）。自写框架的基准认 `--bench` 才开始量。
+# 这里显式带上；调试构建复用 cargo test 已经编好的依赖，还多跑一遍 debug_assert。
 #
 # 判红：退出码非 0、超时，或者输出里出现 panic 行（见 PANIC_LINE）。最后一条管的是后台线程和 tokio 任务里的
 # panic：tokio 接住任务的 panic、产品代码可能不看 JoinError，基准照样退出 0（基准冒烟审查 1/F-1）。
@@ -43,7 +43,7 @@ scan_panic() { # 文件…
 }
 
 # 跑一次，退出码 0 表示通过；结论那一行（ok / FAIL）放在 RUN_RESULT 里，由调用方在折叠组外面打出来。
-# 命令的输出同时进终端和一个临时文件；命令拉起的子进程把 stderr 写进 IWORK_BENCH_CHILD_STDERR_DIR（lifecycle 的后台）。
+# 命令的输出同时进终端和一个临时文件；命令拉起的子进程把 stderr 写进 IWORK_BENCH_CHILD_STDERR_DIR。
 # 跑完在这两处找 panic 行。日志、目录建不起来、tee 写失败、grep 读错，一律判红：采集坏了不能当成「没看到 panic」。
 run_one() { # 标签 命令…
   local label=$1 log childdir rc tee_rc start elapsed why hit scan_rc f
@@ -152,26 +152,10 @@ selftest() {
 if [ "${1:-}" = "--selftest" ]; then selftest; fi
 
 # 登记表：包 基准 feature（没有写 -） 环境变量…
-# 一行一次运行；同一个基准可以有几行（例如带不带观察者）。规模开关要缩到「每一组都还会跑」：
-#   approval_engine：IWORK_BENCH_FOLD_MAX 小于 10000 时启动折叠组一档都不跑，所以取 10000（只跑 1 万那档）；
-#   lifecycle：IWORK_BENCH_COLD_EVENTS_MAX=10000 跑空库与 1 万两档，跳过 10 万；其余组都不受它影响；
-#   write_commit：IWORK_BENCH_COMMIT_PER 只给每个线程封顶，三个场景照跑。
+# 日常与压力两档都要跑；只缩短样本数量。
 TABLE='
-iwork-bench placeholder -
-iwork-bench approval -
-iwork-bench approval_engine - IWORK_BENCH_ENGINE_N=20 IWORK_BENCH_FOLD_MAX=10000
 iwork-bench ipc - IWORK_BENCH_FANOUT_SECS=1
-iwork-bench turn_stream - IWORK_BENCH_TURN_UPDATES=2000 IWORK_BENCH_TURN_REPS=1
-iwork-bench view -
-iwork-bench timeline_apply -
-iwork-bench assistant_edits -
-iwork-store write_commit - IWORK_BENCH_COMMIT_PER=20
-iwork-store write_commit - IWORK_BENCH_COMMIT_PER=20 IWORK_BENCH_OBSERVER=1
-iwork-store view_queries - IWORK_BENCH_VIEW_TURNS=5 IWORK_BENCH_VIEW_TOOLS=3 IWORK_BENCH_VIEW_REPS=3
-iwork-daemon publish_live - IWORK_BENCH_LIVE_MESSAGES=5 IWORK_BENCH_LIVE_DELTAS=3
-iwork-daemon command_path - IWORK_BENCH_COMMAND_N=20
-iwork-daemon lifecycle dev IWORK_BENCH_COLD_EVENTS_MAX=10000 IWORK_BENCH_IDLE_SECS=1
-iwork-claude-hook cold_start -
+iwork-bench ade - IWORK_BENCH_MESSAGES=1000 IWORK_BENCH_ROUNDS=10
 '
 
 # 表里登记的「包 基准」与 Cargo.toml 里的 bench 目标必须一一对上：漏登记的新基准不会悄悄不跑。

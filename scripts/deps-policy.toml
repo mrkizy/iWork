@@ -105,6 +105,6 @@ internal = ["iwork-client-core", "iwork-ipc", "iwork-proto", "iwork-log"]
 transitive_exempt = ["tokio", "tauri"]
 
 [crates.iwork-bench]
-# T03：ipc 热路径基准（推送扇出、补发、快照、握手）。T11 收编其余基准时再按需加。
-internal = ["iwork-ipc", "iwork-proto"]
+# 直接调用真实业务和持久化端口，以独立数据目录核对吞吐、延迟和恢复。
+internal = ["iwork-ipc", "iwork-proto", "iwork-app", "iwork-core", "iwork-domain", "iwork-ports", "iwork-store"]
 transitive_exempt = ["tokio"]

@@ -24,3 +24,7 @@ tokio-util.workspace = true
 [[bench]]
 name = "ipc"
 harness = false
+
+[[bench]]
+name = "ade"
+harness = false
