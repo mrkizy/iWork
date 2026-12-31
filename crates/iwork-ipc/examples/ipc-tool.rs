@@ -65,6 +65,7 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+#[expect(deprecated, reason = "旧客户端互操作探针")]
 async fn client(endpoint: Endpoint, own: SelfIdentity, mut args: Vec<String>) -> ExitCode {
     let from = take_opt(&mut args, "--from")
         .and_then(|v| v.parse().ok())

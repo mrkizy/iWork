@@ -290,7 +290,7 @@ mod tests {
         .await
         .expect("握手");
         let scope = pb::SubscriptionScope {
-            kind: Some(pb::subscription_scope::Kind::Settings(pb::SettingsScope {})),
+            kind: Some(pb::subscription_scope::Kind::Ade(pb::AdeScope {})),
         };
         let _ = client.subscribe(1, scope, 0).await;
         // 一次服务端拒绝：另一个用户来连

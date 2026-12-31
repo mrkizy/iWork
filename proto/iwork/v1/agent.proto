@@ -1,12 +1,12 @@
-// 随会话下发给桥接（iwork-bridge-claude、iwork-fake-agent）的类型（设计 2、7.0、7.2b）。
-// 桥接只依赖本文件与 common.proto（外加标准的 Timestamp）：不需要知道命令与视图，客户端协议改动不会让桥接重编。
-// 这里只放抽象约束；翻译成厂商设置项是适配器的事，核心不写厂商特例。
-//
+// 兼容文件。以下旧结构保留编号和类型，ADE 接口见 ade.proto。
+// 旧桥接已退役。此文件仅用于历史协议兼容。
 // 兼容规则：字段只增不改号；删字段先 `reserved` 编号与名字（同一主版本内只标 deprecated 不删）；
 // 枚举值同理；不改 oneof 字段的类型。全文见 proto/compat/README.md，由 tests/compat.rs 检查。
 syntax = "proto3";
 
 package iwork.v1;
+
+option deprecated = true;
 
 import "google/protobuf/timestamp.proto";
 import "iwork/v1/common.proto";

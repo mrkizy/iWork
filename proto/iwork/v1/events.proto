@@ -1,7 +1,7 @@
 // 事件：持久事件 DomainEvent 与不落盘的流式增量 TransientEvent（设计 3.4、3.5、5.2）。
 //
 // DomainEvent 只在这里定义一次：它既是 events 表 payload 的编码，也是推给客户端的 Event 帧载荷
-// （T01 方案 3.6、ADR-0003）。iwork-domain 的 DomainEvent 枚举与它同名一一对应，靠 iwork-app 的穷举对拍测试绑定。
+// （T01 方案 3.6、ADR-0003）。升级时必须能原样解码历史载荷。
 //
 // 兼容规则：字段只增不改号；删字段先 `reserved` 编号与名字（同一主版本内只标 deprecated 不删）；
 // 枚举值同理；不改 oneof 字段的类型。全文见 proto/compat/README.md，由 tests/compat.rs 检查。
@@ -22,85 +22,86 @@ import "iwork/v1/model.proto";
 // 审批 110–129、亲手执行 130–139、规则与清单 140–159、附件 160–169、运行时与额度 170–189、
 // 导入 190–199、设置与系统 200–219。分段只为好读，编号一经分配不动。
 message DomainEvent {
+  // 标注 deprecated 的变体仅供旧协议兼容和迁移解码。
   oneof event {
     // 项目 10–29
-    ProjectAdded project_added = 10;
-    ProjectUpdated project_updated = 11;
-    ProjectRelocated project_relocated = 12;
-    ProjectPathStatusChanged project_path_status_changed = 13;
-    ProjectRemoved project_removed = 14;
-    ProjectSettingsUpdated project_settings_updated = 15;
-    RepositoryInitialized repository_initialized = 16;
-    CloneFinished clone_finished = 17;
-    AgentsMdDraftProposed agents_md_draft_proposed = 18;
-    AgentsMdDraftDecided agents_md_draft_decided = 19;
+    ProjectAdded project_added = 10 [deprecated = true];
+    ProjectUpdated project_updated = 11 [deprecated = true];
+    ProjectRelocated project_relocated = 12 [deprecated = true];
+    ProjectPathStatusChanged project_path_status_changed = 13 [deprecated = true];
+    ProjectRemoved project_removed = 14 [deprecated = true];
+    ProjectSettingsUpdated project_settings_updated = 15 [deprecated = true];
+    RepositoryInitialized repository_initialized = 16 [deprecated = true];
+    CloneFinished clone_finished = 17 [deprecated = true];
+    AgentsMdDraftProposed agents_md_draft_proposed = 18 [deprecated = true];
+    AgentsMdDraftDecided agents_md_draft_decided = 19 [deprecated = true];
 
     // 助手 30–49
-    AssistantCreated assistant_created = 30;
-    AssistantUpdated assistant_updated = 31;
-    AssistantDeleted assistant_deleted = 32;
-    AssistantReset assistant_reset = 33;
+    AssistantCreated assistant_created = 30 [deprecated = true];
+    AssistantUpdated assistant_updated = 31 [deprecated = true];
+    AssistantDeleted assistant_deleted = 32 [deprecated = true];
+    AssistantReset assistant_reset = 33 [deprecated = true];
 
     // 对话与消息 50–79
-    ConversationCreated conversation_created = 50;
-    ConversationDeleting conversation_deleting = 51;
-    ConversationDeleted conversation_deleted = 52;
-    ConversationModelChanged conversation_model_changed = 53;
-    ApprovalModeChanged approval_mode_changed = 54;
-    DmProjectSwitched dm_project_switched = 55;
-    ConversationRead conversation_read = 56;
-    MessageAppended message_appended = 60;
-    MessageCompleted message_completed = 61;
+    ConversationCreated conversation_created = 50 [deprecated = true];
+    ConversationDeleting conversation_deleting = 51 [deprecated = true];
+    ConversationDeleted conversation_deleted = 52 [deprecated = true];
+    ConversationModelChanged conversation_model_changed = 53 [deprecated = true];
+    ApprovalModeChanged approval_mode_changed = 54 [deprecated = true];
+    DmProjectSwitched dm_project_switched = 55 [deprecated = true];
+    ConversationRead conversation_read = 56 [deprecated = true];
+    MessageAppended message_appended = 60 [deprecated = true];
+    MessageCompleted message_completed = 61 [deprecated = true];
 
     // 回合 80–109
-    TurnQueued turn_queued = 80;
-    TurnStateChanged turn_state_changed = 81;
-    TurnFinished turn_finished = 82;
-    TurnModelReported turn_model_reported = 83;
-    ToolCallStarted tool_call_started = 84;
-    ToolCallFinished tool_call_finished = 85;
-    TurnSessionBound turn_session_bound = 86;
-    ApprovalDelivered approval_delivered = 87;
-    TurnIntentRecorded turn_intent_recorded = 88;
+    TurnQueued turn_queued = 80 [deprecated = true];
+    TurnStateChanged turn_state_changed = 81 [deprecated = true];
+    TurnFinished turn_finished = 82 [deprecated = true];
+    TurnModelReported turn_model_reported = 83 [deprecated = true];
+    ToolCallStarted tool_call_started = 84 [deprecated = true];
+    ToolCallFinished tool_call_finished = 85 [deprecated = true];
+    TurnSessionBound turn_session_bound = 86 [deprecated = true];
+    ApprovalDelivered approval_delivered = 87 [deprecated = true];
+    TurnIntentRecorded turn_intent_recorded = 88 [deprecated = true];
 
     // 审批 110–129
-    ApprovalRequested approval_requested = 110;
-    ApprovalReviewUpdated approval_review_updated = 111;
-    ApprovalDecided approval_decided = 112;
-    ApprovalVoided approval_voided = 113;
-    ApprovalEvaluated approval_evaluated = 114;
-    RuleRemembered rule_remembered = 115;
-    RuleRevoked rule_revoked = 116;
-    RulesDeleted rules_deleted = 117;
+    ApprovalRequested approval_requested = 110 [deprecated = true];
+    ApprovalReviewUpdated approval_review_updated = 111 [deprecated = true];
+    ApprovalDecided approval_decided = 112 [deprecated = true];
+    ApprovalVoided approval_voided = 113 [deprecated = true];
+    ApprovalEvaluated approval_evaluated = 114 [deprecated = true];
+    RuleRemembered rule_remembered = 115 [deprecated = true];
+    RuleRevoked rule_revoked = 116 [deprecated = true];
+    RulesDeleted rules_deleted = 117 [deprecated = true];
     // T01 方案表里写作「111a」，那不是合法编号；取审批段的下一个空号 118。它属于 audit 流。
-    ApprovalStaleResultDropped approval_stale_result_dropped = 118;
+    ApprovalStaleResultDropped approval_stale_result_dropped = 118 [deprecated = true];
 
     // 亲手执行 130–139
-    UserActionProposed user_action_proposed = 130;
-    UserActionStateChanged user_action_state_changed = 131;
+    UserActionProposed user_action_proposed = 130 [deprecated = true];
+    UserActionStateChanged user_action_state_changed = 131 [deprecated = true];
 
     // 规则与清单 140–159
-    SecurityListEntryAdded security_list_entry_added = 140;
-    SecurityListEntryRemoved security_list_entry_removed = 141;
+    SecurityListEntryAdded security_list_entry_added = 140 [deprecated = true];
+    SecurityListEntryRemoved security_list_entry_removed = 141 [deprecated = true];
 
     // 附件 160–169
-    AttachmentStored attachment_stored = 160;
-    AttachmentConfirmed attachment_confirmed = 161;
+    AttachmentStored attachment_stored = 160 [deprecated = true];
+    AttachmentConfirmed attachment_confirmed = 161 [deprecated = true];
 
     // 运行时与额度 170–189
-    RuntimeUpdated runtime_updated = 170;
-    QuotaObserved quota_observed = 171;
-    UsageReported usage_reported = 172;
-    RuntimeSessionForgetFailed runtime_session_forget_failed = 173;
+    RuntimeUpdated runtime_updated = 170 [deprecated = true];
+    QuotaObserved quota_observed = 171 [deprecated = true];
+    UsageReported usage_reported = 172 [deprecated = true];
+    RuntimeSessionForgetFailed runtime_session_forget_failed = 173 [deprecated = true];
 
     // 导入 190–199
-    LocalImportPrompted local_import_prompted = 190;
-    LocalConfigImported local_config_imported = 191;
-    McpSecretSet mcp_secret_set = 192;
+    LocalImportPrompted local_import_prompted = 190 [deprecated = true];
+    LocalConfigImported local_config_imported = 191 [deprecated = true];
+    McpSecretSet mcp_secret_set = 192 [deprecated = true];
 
     // 设置与系统 200–219
-    GlobalSettingsChanged global_settings_changed = 200;
-    RecoveryCompleted recovery_completed = 201;
+    GlobalSettingsChanged global_settings_changed = 200 [deprecated = true];
+    RecoveryCompleted recovery_completed = 201 [deprecated = true];
     AdeChanged ade_changed = 220;
   }
 }
@@ -614,10 +615,11 @@ message RecoveryCompleted {
 
 // 不落盘、不带 seq（设计 3.5）。客户端按 (id, offset) 去重。
 message TransientEvent {
+  // 标注 deprecated 的变体仅供旧协议兼容和迁移解码。
   oneof event {
-    MessageDelta message_delta = 1;
-    ToolOutputDelta tool_output_delta = 2;
-    CloneProgress clone_progress = 3;
+    MessageDelta message_delta = 1 [deprecated = true];
+    ToolOutputDelta tool_output_delta = 2 [deprecated = true];
+    CloneProgress clone_progress = 3 [deprecated = true];
     SubscriptionLagging subscription_lagging = 4;
     AdeDelta ade_delta = 5;
   }

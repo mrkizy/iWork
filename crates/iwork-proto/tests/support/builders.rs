@@ -7,6 +7,8 @@
 //! 结构体字面量刻意写全字段、不用 `..Default::default()`：给已有样本的消息加字段时编译会停在这里，
 //! 逼加字段的人看一眼样本。旧构造函数里补默认值（编码结果不变，样本不动），想保护新值就另加构造函数。
 
+#![expect(deprecated, reason = "构造旧协议的原始金样本")]
+
 use bytes::Bytes;
 use iwork_proto::pb::*;
 use prost_types::Timestamp;

@@ -46,6 +46,7 @@ impl View {
         }
     }
 
+    #[expect(deprecated, reason = "验证历史协议帧的兼容性")]
     fn apply(&mut self, item: IncomingItem) -> bool {
         match item {
             IncomingItem::Event(e) => match e.body.expect("事件有载荷") {

@@ -161,6 +161,7 @@ async fn empty_body_is_invalid_argument_not_disconnect() {
     );
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 #[tokio::test]
 async fn commands_are_serialized_queries_are_concurrent() {
     let h = start(server_cfg());
@@ -210,6 +211,7 @@ async fn commands_are_serialized_queries_are_concurrent() {
     );
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 #[tokio::test]
 async fn side_query_result_comes_from_future_not_incoming() {
     let h = start(server_cfg());

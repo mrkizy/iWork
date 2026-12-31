@@ -1,3 +1,4 @@
+// 兼容文件。以下旧结构保留编号和类型，ADE 接口见 ade.proto。
 // 查询与事件共用的实体视图（设计 5.3）。事件载荷直接嵌这些消息，所以它们也是持久格式的一部分。
 //
 // 兼容规则：字段只增不改号；删字段先 `reserved` 编号与名字（同一主版本内只标 deprecated 不删）；
@@ -5,6 +6,8 @@
 syntax = "proto3";
 
 package iwork.v1;
+
+option deprecated = true;
 
 import "google/protobuf/timestamp.proto";
 import "iwork/v1/common.proto";

@@ -1,3 +1,4 @@
+// 兼容文件。以下旧结构保留编号和类型，ADE 接口见 ade.proto。
 // ViewPatch：客户端 Rust 侧每 16ms 最多算一帧、由网页层经 invoke 长等待取走的视图增量（设计 3.6；T09 方案 2.4）。
 // 网页层只解这一个文件的类型，不接触协议全集、不做业务判断：「可否点击」「计数」「表情状态」「文案」都由
 // Rust 侧（iwork-client-core 的 derive）算好放进来。
@@ -10,6 +11,8 @@
 syntax = "proto3";
 
 package iwork.v1;
+
+option deprecated = true;
 
 message ViewPatch {
   // 帧序号，单调递增。

@@ -22,6 +22,7 @@ fn frame_bytes(f: &Frame) -> Vec<u8> {
     b.to_vec()
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 fn request(id: u64, kind: usize) -> Frame {
     let pad = "x".repeat(PAD);
     let body = match kind % 3 {
@@ -154,6 +155,7 @@ async fn handover_timeout_aborts_late_handler_before_it_finishes() {
 }
 
 /// 连接关闭时在飞的命令与并行查询的 handler 也一起中止。
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 #[tokio::test]
 async fn connection_close_aborts_in_flight_command_and_side_query() {
     let h = start(server_cfg());

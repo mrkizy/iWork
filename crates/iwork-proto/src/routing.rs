@@ -52,6 +52,7 @@ pub enum QueryLane {
 }
 
 /// 查询 → 道的登记表。穷举 `Query.kind`：加一种查询，编译器逼着在这里登记。
+#[expect(deprecated, reason = "兼容旧协议的传输和路由行为")]
 pub fn query_lane(kind: &QueryKind) -> QueryLane {
     match kind {
         QueryKind::GetConversation(_)
@@ -97,6 +98,7 @@ mod tests {
         assert!(!k.covers(&StreamKey::all("conversation")));
     }
 
+    #[expect(deprecated, reason = "兼容旧协议的传输和路由行为")]
     #[test]
     fn artifact_and_models_are_side_queries_lists_are_view_queries() {
         assert_eq!(

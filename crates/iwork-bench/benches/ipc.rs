@@ -198,6 +198,7 @@ impl Bench {
     }
 }
 
+#[expect(deprecated, reason = "与原协议压力基准保持同一组帧")]
 fn scope() -> pb::SubscriptionScope {
     pb::SubscriptionScope {
         kind: Some(pb::subscription_scope::Kind::Conversation(
@@ -502,6 +503,7 @@ async fn ipc_scope_change_snapshot() {
 }
 
 /// 交接期间事件只进缓冲：量查询在飞时事件的额外延迟（预期 ≈ 查询时长）。
+#[expect(deprecated, reason = "与原协议压力基准保持同一组帧")]
 async fn ipc_view_query_handover(query_ms: u64) {
     let b = Bench::start();
     *b.handler.query_delay.lock().unwrap() = Duration::from_millis(query_ms);

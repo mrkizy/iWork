@@ -14,26 +14,27 @@ import "iwork/v1/model.proto";
 
 // 查询信封。QueryResult 的 oneof 用同一个编号放对应结果，读起来一一对得上。
 message Query {
+  // 标注 deprecated 的变体仅供旧协议兼容和迁移解码。
   oneof kind {
-    GetConversation get_conversation = 10;
-    ListConversations list_conversations = 11;
-    ListProjects list_projects = 12;
-    ListAssistants list_assistants = 13;
-    ListPendingItems list_pending_items = 14;
-    GetQuota get_quota = 15;
-    GetRuntimeStatus get_runtime_status = 16;
-    ListModels list_models = 17;
-    ListRules list_rules = 18;
-    ListLocalConfig list_local_config = 19;
-    ListSecurityLists list_security_lists = 20;
-    GetSettings get_settings = 21;
-    ReadArtifact read_artifact = 22;
+    GetConversation get_conversation = 10 [deprecated = true];
+    ListConversations list_conversations = 11 [deprecated = true];
+    ListProjects list_projects = 12 [deprecated = true];
+    ListAssistants list_assistants = 13 [deprecated = true];
+    ListPendingItems list_pending_items = 14 [deprecated = true];
+    GetQuota get_quota = 15 [deprecated = true];
+    GetRuntimeStatus get_runtime_status = 16 [deprecated = true];
+    ListModels list_models = 17 [deprecated = true];
+    ListRules list_rules = 18 [deprecated = true];
+    ListLocalConfig list_local_config = 19 [deprecated = true];
+    ListSecurityLists list_security_lists = 20 [deprecated = true];
+    GetSettings get_settings = 21 [deprecated = true];
+    ReadArtifact read_artifact = 22 [deprecated = true];
     // 消息锚点：以某个位置为中心按窗口取（T09 方案 2.9、G10）。
-    ListAnchors list_anchors = 23;
+    ListAnchors list_anchors = 23 [deprecated = true];
     // 被系统通知叫到前台时跳到哪（T09 方案 2.8）：附带查询，结果不进视图。
-    GetOpenTarget get_open_target = 24;
+    GetOpenTarget get_open_target = 24 [deprecated = true];
     // 添加项目之前看一眼选的目录（T09 方案 15.2）：附带查询，只读，不产生事件。
-    InspectProjectPath inspect_project_path = 25;
+    InspectProjectPath inspect_project_path = 25 [deprecated = true];
     AdeQuery ade = 26;
   }
 }
@@ -41,23 +42,24 @@ message Query {
 message QueryResult {
   // 快照对应的事件 seq；ReadArtifact（制品不可变）填当前 head_seq。
   uint64 seq = 1;
+  // 标注 deprecated 的变体仅供旧协议兼容和迁移解码。
   oneof kind {
-    GetConversationResult get_conversation = 10;
-    ListConversationsResult list_conversations = 11;
-    ListProjectsResult list_projects = 12;
-    ListAssistantsResult list_assistants = 13;
-    ListPendingItemsResult list_pending_items = 14;
-    GetQuotaResult get_quota = 15;
-    GetRuntimeStatusResult get_runtime_status = 16;
-    ListModelsResult list_models = 17;
-    ListRulesResult list_rules = 18;
-    ListLocalConfigResult list_local_config = 19;
-    ListSecurityListsResult list_security_lists = 20;
-    GetSettingsResult get_settings = 21;
-    ArtifactChunk read_artifact = 22;
-    ListAnchorsResult list_anchors = 23;
-    GetOpenTargetResult get_open_target = 24;
-    InspectProjectPathResult inspect_project_path = 25;
+    GetConversationResult get_conversation = 10 [deprecated = true];
+    ListConversationsResult list_conversations = 11 [deprecated = true];
+    ListProjectsResult list_projects = 12 [deprecated = true];
+    ListAssistantsResult list_assistants = 13 [deprecated = true];
+    ListPendingItemsResult list_pending_items = 14 [deprecated = true];
+    GetQuotaResult get_quota = 15 [deprecated = true];
+    GetRuntimeStatusResult get_runtime_status = 16 [deprecated = true];
+    ListModelsResult list_models = 17 [deprecated = true];
+    ListRulesResult list_rules = 18 [deprecated = true];
+    ListLocalConfigResult list_local_config = 19 [deprecated = true];
+    ListSecurityListsResult list_security_lists = 20 [deprecated = true];
+    GetSettingsResult get_settings = 21 [deprecated = true];
+    ArtifactChunk read_artifact = 22 [deprecated = true];
+    ListAnchorsResult list_anchors = 23 [deprecated = true];
+    GetOpenTargetResult get_open_target = 24 [deprecated = true];
+    InspectProjectPathResult inspect_project_path = 25 [deprecated = true];
     AdeResult ade = 26;
   }
 }

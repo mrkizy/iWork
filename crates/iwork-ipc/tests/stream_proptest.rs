@@ -66,6 +66,7 @@ fn act() -> impl Strategy<Value = Act> {
     ]
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 async fn run(acts: Vec<Act>, small_budget: bool) {
     let mut cfg = server_cfg();
     cfg.replay_page = 4;

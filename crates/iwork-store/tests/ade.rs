@@ -7,6 +7,7 @@ use prost::Message as _;
 use rusqlite::{Connection, params};
 use serde_json::json;
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 fn baseline(dir: &DataDir) {
     dir.ensure_layout().unwrap();
     let db = Connection::open(dir.db_path()).unwrap();
@@ -326,6 +327,7 @@ fn i5_outbox_never_equates_an_existing_session_with_a_delivery_receipt() {
     assert_eq!(reopened.load().unwrap(), b);
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 #[test]
 fn a4_legacy_untitled_uses_the_original_display_title_including_private_names() {
     let root = tempfile::tempdir().unwrap();

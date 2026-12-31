@@ -132,13 +132,14 @@ message Snapshot {
 }
 
 message SubscriptionScope {
+  // 标注 deprecated 的变体仅供旧协议兼容和迁移解码。
   oneof kind {
-    SidebarScope sidebar = 1;
-    ConversationScope conversation = 2;
-    PendingScope pending = 3;
-    QuotaScope quota = 4;
-    RuntimeStatusScope runtime_status = 5;
-    SettingsScope settings = 6;
+    SidebarScope sidebar = 1 [deprecated = true];
+    ConversationScope conversation = 2 [deprecated = true];
+    PendingScope pending = 3 [deprecated = true];
+    QuotaScope quota = 4 [deprecated = true];
+    RuntimeStatusScope runtime_status = 5 [deprecated = true];
+    SettingsScope settings = 6 [deprecated = true];
     AdeScope ade = 7;
   }
 }

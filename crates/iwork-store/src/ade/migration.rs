@@ -98,6 +98,7 @@ fn decode(data: Vec<u8>) -> Db<Event> {
         .ok_or_else(|| DatabaseError::Data("旧快照缺少事件，升级已回滚".into()))
 }
 
+#[expect(deprecated, reason = "只在迁移时读取旧版事件")]
 fn import(
     tx: &Transaction<'_>,
     dir: &DataDir,
@@ -212,6 +213,7 @@ fn import(
     Ok(())
 }
 
+#[expect(deprecated, reason = "只在迁移时读取旧版事件")]
 fn messages(tx: &Transaction<'_>, dir: &DataDir, id: &str) -> Db<Vec<Record>> {
     let mut stmt=tx.prepare("SELECT m.id,m.author_kind,m.snapshot,m.created_at,c.text FROM messages m LEFT JOIN message_checkpoints c ON c.message_id=m.id WHERE m.conversation_id=?1 ORDER BY m.appended_seq")?;
     let mut rows = stmt.query([id])?;

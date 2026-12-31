@@ -219,6 +219,7 @@ impl ConnectionBudget {
 
     /// 从队尾往前，只在连续的瞬时事件里找同一条消息（或工具调用）的上一片增量，文字接得上就拼接。
     /// 碰到持久事件或响应就停：越过它们合并会改变增量与持久事件的先后。
+    #[expect(deprecated, reason = "兼容旧协议的传输和路由行为")]
     fn try_merge(&mut self, ids: &[u32], new: &pb::TransientEvent) -> bool {
         let Some(new_ev) = &new.event else {
             return false;
@@ -307,6 +308,7 @@ mod tests {
         }
     }
 
+    #[expect(deprecated, reason = "兼容旧协议的传输和路由行为")]
     fn delta(msg: &str, offset: u64, text: &str, ids: &[u32]) -> Outbound {
         Outbound::Transient {
             ids: ids.to_vec(),
@@ -320,6 +322,7 @@ mod tests {
         }
     }
 
+    #[expect(deprecated, reason = "兼容旧协议的传输和路由行为")]
     fn texts(b: &ConnectionBudget) -> Vec<String> {
         b.queue
             .iter()

@@ -23,6 +23,7 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+#[expect(deprecated, reason = "旧客户端互操作探针")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();

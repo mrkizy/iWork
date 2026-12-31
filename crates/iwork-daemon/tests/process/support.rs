@@ -472,6 +472,7 @@ pub fn rt() -> tokio::runtime::Runtime {
 }
 
 /// 经 ipc 发 `ShutdownDaemon`（开发工具身份；dev 构建认它）。
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn shutdown_daemon(sb: &Sandbox, cancel_running: bool) -> pb::Response {
     rt().block_on(async {
         let (client, _incoming) = sb.connect().await.expect("握手");

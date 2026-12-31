@@ -123,6 +123,7 @@ pub fn routes_of(entity: &str) -> Vec<StreamKey> {
 }
 
 /// 测试里的范围 → 键：Sidebar 覆盖两类全部；Conversation{id} 覆盖那一个对话。
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn scope_keys(scope: &pb::SubscriptionScope) -> Vec<StreamKey> {
     use pb::subscription_scope::Kind;
     match &scope.kind {
@@ -134,12 +135,14 @@ pub fn scope_keys(scope: &pb::SubscriptionScope) -> Vec<StreamKey> {
     }
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn sidebar() -> pb::SubscriptionScope {
     pb::SubscriptionScope {
         kind: Some(pb::subscription_scope::Kind::Sidebar(pb::SidebarScope {})),
     }
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn conversation(id: &str) -> pb::SubscriptionScope {
     pb::SubscriptionScope {
         kind: Some(pb::subscription_scope::Kind::Conversation(
@@ -187,6 +190,7 @@ pub fn decode_op(actor: &str) -> Op {
     }
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn view_result(seq: u64, entities: &BTreeMap<String, u64>) -> pb::QueryResult {
     pb::QueryResult {
         seq,
@@ -206,6 +210,7 @@ pub fn view_result(seq: u64, entities: &BTreeMap<String, u64>) -> pb::QueryResul
     }
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn decode_view(r: &pb::QueryResult) -> BTreeMap<String, u64> {
     match &r.kind {
         Some(pb::query_result::Kind::ListConversations(l)) => l
@@ -429,6 +434,7 @@ impl TestHandler {
 }
 
 impl RequestHandler for TestHandler {
+    #[expect(deprecated, reason = "验证历史协议帧的兼容性")]
     async fn handle(&self, _ctx: &ConnectionContext, req: pb::Request) -> pb::Response {
         self.handled.fetch_add(1, Ordering::SeqCst);
         let _in_flight = InFlight::enter(&self.in_flight);
@@ -640,6 +646,7 @@ pub fn persisted_seq(item: &IncomingItem) -> Option<u64> {
     }
 }
 
+#[expect(deprecated, reason = "验证历史协议帧的兼容性")]
 pub fn get_conversation(id: &str) -> pb::Query {
     pb::Query {
         kind: Some(pb::query::Kind::GetConversation(pb::GetConversation {

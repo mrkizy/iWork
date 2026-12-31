@@ -206,3 +206,53 @@ fn every_domain_event_variant_has_a_sample() {
         "这些事件还没有金样本（在 tests/support 里加构造函数）：{missing:?}"
     );
 }
+
+/// ADE 数据约束。旧入口必须可被生成器识别，在用事件与新字段不能一起退役。
+#[test]
+fn ade_retired_fields_are_explicit_in_the_descriptor() {
+    let schema = current();
+    for (envelope, live) in [
+        ("Command", &["ade"][..]),
+        ("Query", &["ade"]),
+        ("QueryResult", &["ade"]),
+        ("SubscriptionScope", &["ade"]),
+        ("DomainEvent", &["ade_changed"]),
+        ("TransientEvent", &["ade_delta", "subscription_lagging"]),
+    ] {
+        let message = schema
+            .file
+            .iter()
+            .flat_map(|file| &file.message_type)
+            .find(|message| message.name() == envelope)
+            .unwrap();
+        let mut active = BTreeSet::new();
+        let mut old = 0;
+        for field in message.field.iter().filter(|f| f.oneof_index.is_some()) {
+            let retiring = field.options.as_ref().is_some_and(|opt| opt.deprecated());
+            assert_eq!(
+                retiring,
+                !live.contains(&field.name()),
+                "{envelope}.{}",
+                field.name()
+            );
+            if retiring {
+                old += 1;
+            } else {
+                active.insert(field.name());
+            }
+        }
+        assert!(old > 0, "{envelope} 缺少兼容字段");
+        assert_eq!(active, live.iter().copied().collect());
+    }
+    for filename in ["agent.proto", "model.proto", "view.proto"] {
+        let file = schema
+            .file
+            .iter()
+            .find(|file| file.name() == format!("iwork/v1/{filename}"))
+            .unwrap();
+        assert!(
+            file.options.as_ref().is_some_and(|opt| opt.deprecated()),
+            "{filename}"
+        );
+    }
+}
