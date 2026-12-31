@@ -1,4 +1,6 @@
 //! 任务、信件与交付的持久化模型。外部系统只在端口实现中解析自己的标识。
+mod fault;
+pub use fault::*;
 mod letter;
 mod task;
 pub use letter::*;

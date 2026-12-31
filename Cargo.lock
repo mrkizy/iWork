@@ -2946,6 +2946,7 @@ dependencies = [
  "iwork-shell",
  "pollster",
  "proptest",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -3095,6 +3096,7 @@ version = "0.1.0"
 dependencies = [
  "iwork-domain",
  "pollster",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

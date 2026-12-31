@@ -11,6 +11,7 @@
 //! 每个端口一个错误枚举，变体带点名字段；`retryable()` 由错误自己回答，应用服务据此填对外错误的
 //! `retryable`。
 
+pub mod ade;
 pub mod agent;
 pub mod artifact;
 pub mod autostart;
