@@ -269,7 +269,11 @@ impl Edit<'_> {
                     fields.push_str(&answer.fields.to_string());
                 }
                 let original = self.message("system", fields, answer.files.clone());
-                self.change(id)?.unconfirmed.push(original);
+                // 仍持有厂商回合，按答复时间与其他续跑请求一起等名额。
+                let now = self.now;
+                let t = self.change(id)?;
+                t.queued_at = now;
+                t.unconfirmed.push(original);
             }
             effects.form = Some(if answer.action == "decline" {
                 json!({"action":"decline"})

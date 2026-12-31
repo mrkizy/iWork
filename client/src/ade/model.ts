@@ -64,7 +64,13 @@ export const kinds: Record<Kind,string> = {
   choice:"选择", confirm:"确认", topics:"议题", review:"验收", notice:"通知", resume:"续接", form:"厂商提问",
 };
 export const ended = (t: Task) => ["completed","cancelled","failed"].includes(t.status);
-export const taskLabel = (t:Task) => t.merging?"正在合入":t.form?"等你答复":t.wait==="children"?"等子任务":statusText[t.status];
+// 原生问卷保留活动回合，答复提交与厂商重新占用名额是两个时刻。
+export function visibleStatus(t:Task,letters:Table<Letter>):Status {
+  if(t.status!=="active"||!t.form)return t.status;
+  const state=letters[t.form]?.state;
+  return state==="answered"?"queued":state==="pending"?"blocked":t.status;
+}
+export const taskLabel = (t:Task,status:Status) => t.merging?"正在合入":t.wait==="children"?"等子任务":statusText[status];
 export const dates = new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});
 export const time = (ms:number) => ms?dates.format(ms):"";
 export const units = Intl.NumberFormat("en-US");

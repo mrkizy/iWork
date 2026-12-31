@@ -15,7 +15,7 @@ import {
   visible,
   type NodeInfo,
 } from "./layout";
-import { time, units, type Task } from "./model";
+import { time, units, visibleStatus, type Task } from "./model";
 import "./tree.css";
 
 export function Tree() {
@@ -36,11 +36,13 @@ export function Tree() {
     allRoots().filter((t) => {
       if (v.project() && t.project !== v.project()) return false;
       const s = status();
-      if (s === "reply") return t.wait === "reply" || !!t.form;
+      if (!s) return true;
+      const state = visibleStatus(t, v.board.letters);
+      if (s === "reply") return state === "blocked" && t.wait !== "children";
       if (s === "children") return t.wait === "children";
-      if (s === "active") return ["active", "validating"].includes(t.status) && !t.form;
-      if (s === "cancelled") return ["cancelled", "cancelling"].includes(t.status);
-      return !s || t.status === s;
+      if (s === "active") return ["active", "validating"].includes(state);
+      if (s === "cancelled") return ["cancelled", "cancelling"].includes(state);
+      return state === s;
     }),
   );
   const root = createMemo(() => filtered().find((t) => t.id === v.root()) ?? filtered()[0]);

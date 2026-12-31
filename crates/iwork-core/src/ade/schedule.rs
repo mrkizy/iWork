@@ -165,9 +165,11 @@ impl Edit<'_> {
             return Err(Fault::conflict("没有正在执行的回合"));
         }
         self.acknowledge_input(id)?;
+        let now = self.now;
         let t = self.change(id)?;
         t.failures = 0;
         t.attempt.clear();
+        t.queued_at = now;
         // 交付回执已成功。排入的输入由检查完成时统一核对，不能直接丢弃这次交付。
         if !t.delivery.is_empty() {
             return self.move_to(id, Action::Submit);
@@ -207,9 +209,11 @@ impl Edit<'_> {
 
     pub fn run_error(&mut self, id: &str, message: String) -> Result<()> {
         self.record(id, self.message("error", &message, vec![]));
+        let now = self.now;
         let t = self.change(id)?;
         t.error = message;
         t.attempt.clear();
+        t.queued_at = now;
         t.failures += 1;
         if !t.session.is_empty() {
             t.unconfirmed.append(&mut t.inflight);

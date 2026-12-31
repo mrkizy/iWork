@@ -510,6 +510,59 @@ fn i3_i5_restart_distinguishes_received_inputs_from_delivery_without_evidence() 
 }
 
 #[test]
+fn r3_r4_resume_by_answer_time_even_when_oldest_form_replies_last() {
+    let mut b = board();
+    b.settings.parallel = 1;
+    let mut e = Edit::new(&mut b, 1, next);
+    let mut forms = vec![];
+    for time in 1..=2 {
+        e.now = time;
+        let id = active(&mut e);
+        let question = e.insert_letter(
+            &id,
+            Kind::Form,
+            "问卷".into(),
+            json!({"requestedSchema":{"type":"object","properties":{}}}),
+            vec![],
+            "runtime",
+        );
+        *e.form(&id).unwrap() = question.clone();
+        forms.push((id, question));
+    }
+    let busy = active(&mut e);
+    let _fresh = spawn(&mut e, "");
+    for (_, key) in forms.iter().rev() {
+        e.now += 10;
+        e.reply(key, answer("decline")).unwrap();
+        assert_eq!(next_work(e.board, &BTreeSet::from([busy.clone()])), None);
+    }
+    assert_eq!(
+        next_work(e.board, &BTreeSet::new()),
+        Some(Work::ResumeForm(forms[1].0.clone()))
+    );
+    assert_eq!(e.task(&forms[0].0).unwrap().queued_at, e.now);
+}
+
+#[test]
+fn r3_next_turn_rejoins_at_the_tail_of_the_ready_queue() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let first = active(&mut e);
+    e.now = 2;
+    let second = active(&mut e);
+    e.system(&first, "稍后处理").unwrap();
+    e.system(&second, "先处理").unwrap();
+    e.now = 3;
+    e.end_turn(&second).unwrap();
+    e.now = 4;
+    e.end_turn(&first).unwrap();
+    assert_eq!(
+        next_work(e.board, &BTreeSet::new()),
+        Some(Work::Run(second))
+    );
+}
+
+#[test]
 fn r4_r6_recover_a_form_answer_waiting_for_a_slot_once() {
     let mut b = board();
     let mut e = Edit::new(&mut b, 4, next);

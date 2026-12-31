@@ -479,4 +479,16 @@ fn o6_o7_waiting_query_counts_open_questions_with_no_letter_details_or_notificat
         index(e.board, &json!({"keyword":"running"}))[0]["status"],
         "active_pending"
     );
+    let key = e.board.tasks["form"].form.clone();
+    e.board.letters.get_mut(&key).unwrap().state = LetterState::Answered;
+    let forms = |status: &str| index(e.board, &json!({"status":status,"keyword":"form"}));
+    assert_eq!(forms("")[0]["status"], "queued");
+    assert_eq!(forms("queued").len(), 1);
+    assert!(forms("active").is_empty());
+    assert!(forms("waiting_reply").is_empty());
+    e.change("form").unwrap().form.clear();
+    assert_eq!(
+        index(e.board, &json!({"keyword":"form"}))[0]["status"],
+        "active"
+    );
 }

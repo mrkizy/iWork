@@ -370,7 +370,7 @@ export function Detail(p: { id: string; create: (seed: TaskSeed) => void }) {
             />
           </div>
         </Show>
-        <Show when={t().form}>
+        <Show when={t().form && v.board.letters[t().form]?.state === "pending"}>
           <Button onClick={() => v.inbox(t().form)}>在收件箱回答厂商提问</Button>
         </Show>
       </section>

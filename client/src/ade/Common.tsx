@@ -3,7 +3,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "../ui/Markdown";
 import { useView } from "./controller";
-import { formatSize, shortcutLabel, taskLabel, time, type FileRef, type Message, type Task } from "./model";
+import { formatSize, shortcutLabel, taskLabel, time, visibleStatus, type FileRef, type Message, type Task } from "./model";
 import "../composer/Composer.css";
 
 export function Title(props:{title:string;detail?:string;children?:JSX.Element}){
@@ -18,7 +18,9 @@ export function Empty(props:{title:string;children?:JSX.Element}){
   return <div class="empty"><strong>{props.title}</strong><div>{props.children}</div></div>;
 }
 export function StatusPill(props:{task:Task}){
-  return <span class="status" data-state={props.task.form?"blocked":props.task.status}><i/>{taskLabel(props.task)}</span>;
+  const v=useView();
+  const status=()=>visibleStatus(props.task,v.board.letters);
+  return <span class="status" data-state={status()}><i/>{taskLabel(props.task,status())}</span>;
 }
 export function Rich(props:{text?:string}){
   const v=useView();

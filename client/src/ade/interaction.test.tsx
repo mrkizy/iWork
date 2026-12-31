@@ -1,6 +1,30 @@
 import {fireEvent,screen,waitFor} from "@solidjs/testing-library";
 import {expect,it,vi} from "vitest";
-import {display,click,task,sample} from "./test-kit";
+import {display,click,task,sample,letter} from "./test-kit";
+
+it("R-4 T-2：已答问卷等名额时显示排队，失去答复入口，送达后恢复执行",()=>{
+  const b=sample(1);
+  b.tasks.t1.form="l1";
+  b.letters.l1=letter(1,"form");
+  const {change}=display(b);
+  click("任务树");
+  const node=()=>screen.getByRole("button",{name:"测试任务1"});
+  expect(node()).toHaveTextContent("等你答复");
+  expect(node()).toHaveTextContent("1 待答复");
+  change("letters","l1",{...b.letters.l1,state:"answered",answered_at:100});
+  expect(node()).toHaveTextContent("0 待答复");
+  expect(node()).toHaveTextContent("排队中");
+  const filter=(value:string)=>fireEvent.change(screen.getByLabelText("按状态筛选"),{target:{value}});
+  filter("reply");
+  expect(screen.getByText("没有符合条件的任务")).toBeInTheDocument();
+  filter("queued");
+  expect(node()).toHaveTextContent("排队中");
+  filter("");
+  fireEvent.click(node());
+  expect(screen.queryByText("在收件箱回答厂商提问")).not.toBeInTheDocument();
+  change("tasks","t1",{...b.tasks.t1,form:""});
+  expect(node()).toHaveTextContent("执行中");
+});
 
 it("T-1：后台 WebKit 暂停动画帧时，折叠后搜索能直接看到最后的节点",async()=>{
   const b=sample(1);

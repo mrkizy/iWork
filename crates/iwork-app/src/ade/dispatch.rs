@@ -37,9 +37,15 @@ pub fn index(b: &Board, filters: &Value) -> Vec<Value> {
         .filter_map(|t| {
             let mut entry = summary(t);
             let pending = awaiting.contains(&t.id);
-            let original = entry["status"] == status;
+            let resume_queued = t.status == Status::Active
+                && !t.form.is_empty()
+                && b.letters
+                    .get(&t.form)
+                    .is_some_and(|l| l.state == LetterState::Answered);
+            let original = !resume_queued && entry["status"] == status;
             // 只细分索引中的状态，绝不把信件或用户答复交给跨项目会话。
             match t.status {
+                Status::Active if resume_queued => entry["status"] = "queued".into(),
                 Status::Active if pending && !t.form.is_empty() => {
                     entry["status"] = "waiting_reply".into()
                 }
