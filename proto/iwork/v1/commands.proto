@@ -6,6 +6,8 @@ syntax = "proto3";
 
 package iwork.v1;
 
+import "iwork/v1/ade.proto";
+
 import "iwork/v1/common.proto";
 import "iwork/v1/model.proto";
 
@@ -78,6 +80,7 @@ message Command {
     // 163 预留给 T04「升级重启」若需要命令；用到时再定义。
     // 桌面客户端报「用户现在看得到什么」（T09 方案 2.8）。
     ReportPresence report_presence = 164;
+    AdeCommand ade = 180;
   }
 }
 

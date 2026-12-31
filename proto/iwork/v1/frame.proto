@@ -9,6 +9,8 @@ syntax = "proto3";
 
 package iwork.v1;
 
+import "iwork/v1/ade.proto";
+
 import "google/protobuf/timestamp.proto";
 import "iwork/v1/commands.proto";
 import "iwork/v1/common.proto";
@@ -137,6 +139,7 @@ message SubscriptionScope {
     QuotaScope quota = 4;
     RuntimeStatusScope runtime_status = 5;
     SettingsScope settings = 6;
+    AdeScope ade = 7;
   }
 }
 

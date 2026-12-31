@@ -12,6 +12,8 @@ syntax = "proto3";
 
 package iwork.v1;
 
+import "iwork/v1/ade.proto";
+
 import "google/protobuf/timestamp.proto";
 import "iwork/v1/common.proto";
 import "iwork/v1/model.proto";
@@ -99,6 +101,7 @@ message DomainEvent {
     // 设置与系统 200–219
     GlobalSettingsChanged global_settings_changed = 200;
     RecoveryCompleted recovery_completed = 201;
+    AdeChanged ade_changed = 220;
   }
 }
 
@@ -616,6 +619,7 @@ message TransientEvent {
     ToolOutputDelta tool_output_delta = 2;
     CloneProgress clone_progress = 3;
     SubscriptionLagging subscription_lagging = 4;
+    AdeDelta ade_delta = 5;
   }
 }
 

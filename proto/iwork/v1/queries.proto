@@ -6,6 +6,8 @@ syntax = "proto3";
 
 package iwork.v1;
 
+import "iwork/v1/ade.proto";
+
 import "google/protobuf/timestamp.proto";
 import "iwork/v1/common.proto";
 import "iwork/v1/model.proto";
@@ -32,6 +34,7 @@ message Query {
     GetOpenTarget get_open_target = 24;
     // 添加项目之前看一眼选的目录（T09 方案 15.2）：附带查询，只读，不产生事件。
     InspectProjectPath inspect_project_path = 25;
+    AdeQuery ade = 26;
   }
 }
 
@@ -55,6 +58,7 @@ message QueryResult {
     ListAnchorsResult list_anchors = 23;
     GetOpenTargetResult get_open_target = 24;
     InspectProjectPathResult inspect_project_path = 25;
+    AdeResult ade = 26;
   }
 }
 

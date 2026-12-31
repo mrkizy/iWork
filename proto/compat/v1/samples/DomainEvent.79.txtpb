@@ -1,0 +1,5 @@
+ade_changed {
+  collection: "tasks"
+  id: "01A"
+  value_json: "{\"title\":\"demo\"}"
+}

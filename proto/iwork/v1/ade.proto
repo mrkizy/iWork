@@ -1,0 +1,49 @@
+// ADE 的应用边界。扩展数据是由后台校验的 UTF-8 JSON 文档，附件本体只走 Chunk。
+syntax = "proto3";
+package iwork.v1;
+
+message AdeCommand {
+  // 包括项目管理、总入口、任务、信件和设置，均不接受工具调用。
+  string operation = 1;
+  bytes arguments_json = 2;
+}
+
+message AdeQuery {
+  string operation = 1;
+  string id = 2;
+  uint64 before = 3;
+  uint32 limit = 4;
+  string keyword = 5;
+}
+
+message AdeResult {
+  bytes data = 1;
+  bool more = 2;
+}
+
+// 每次提交按行记录。按 collection 和 id 重放同一行两次仍是同一个投影。
+message AdeChanged {
+  string collection = 1;
+  string id = 2;
+  bytes value_json = 3;
+  bool removed = 4;
+}
+
+message AdeScope {}
+
+message AdeDelta {
+  string task = 1;
+  string message_id = 2;
+  string role = 3;
+  string text = 4;
+}
+
+// 客户端 Rust 侧以 16ms 为窗口，合并状态变化和同一消息的增量。
+message AdeViewPatch {
+  uint64 seq = 1;
+  repeated AdeChanged changes = 2;
+  repeated AdeDelta deltas = 3;
+  bytes snapshot_json = 4;
+  string diagnostic = 5;
+}
+

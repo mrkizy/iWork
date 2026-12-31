@@ -1872,3 +1872,12 @@ pub fn ev_approval_voided_in_conversation() -> DomainEvent {
 pub fn ev_user_action_state_changed_in_conversation() -> DomainEvent {
     with_conversation(ev_user_action_state_changed())
 }
+
+pub fn ev_ade_changed() -> DomainEvent {
+    ev(E::AdeChanged(AdeChanged {
+        collection: "tasks".into(),
+        id: "01A".into(),
+        value_json: br#"{"title":"demo"}"#[..].to_vec().into(),
+        removed: false,
+    }))
+}
