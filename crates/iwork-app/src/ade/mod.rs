@@ -1,5 +1,6 @@
 //! 应用层按来源分离用户命令、任务协作和总入口分派。身份来自发起连接，不取自参数。
 mod dispatch;
+mod intent;
 pub mod project;
 pub mod tools;
 pub use dispatch::{index, orchestrator_input};

@@ -275,25 +275,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
             "iwork_cancel_task" | "iwork_retry_task" => {
                 let task = required(&args, "task")?;
                 let cancel = name == "iwork_cancel_task";
-                let words: &[&str] = if cancel {
-                    &["取消", "停止", "终止", "撤销", "cancel", "stop", "abort"]
-                } else {
-                    &[
-                        "重试",
-                        "再试",
-                        "重跑",
-                        "重新运行",
-                        "retry",
-                        "rerun",
-                        "try again",
-                    ]
-                };
-                let input = idea.original.text.to_lowercase();
-                if !words.iter().any(|w| input.contains(w))
-                    || ["不要", "不想", "不必", "别", "不用", "do not", "don't"]
-                        .iter()
-                        .any(|w| input.contains(w))
-                {
+                if !intent::requested(&idea.original.text, cancel) {
                     return Err(Fault::invalid("用户未明确要求该操作"));
                 }
                 if cancel {

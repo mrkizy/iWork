@@ -276,3 +276,82 @@ fn t6_t7_topic_reply_does_not_ask_parent_to_poll() {
     let message = &a.edit.task(id).unwrap().pending[0].text;
     assert!(message.contains("结束本轮") && message.contains("自动") && message.contains("轮询"));
 }
+
+fn try_dispatch_action(text: &str, op: &str) -> Result<Status> {
+    let mut b = board();
+    let key = "target";
+    b.tasks.insert(
+        key.into(),
+        Task {
+            id: key.into(),
+            project: "A".into(),
+            root: key.into(),
+            title: "待取消的草稿".into(),
+            status: if op == "iwork_retry_task" {
+                Status::Failed
+            } else {
+                Status::Queued
+            },
+            ..Default::default()
+        },
+    );
+    let mut edit = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut edit,
+        spaces: &NoIo,
+    };
+    let output = a.user("submit_idea", json!({"text":text}), vec![])?;
+    let message_id = output["message_id"].as_str().unwrap();
+    a.edit.board.reception.current = message_id.into();
+    a.tool(
+        ORCHESTRATOR,
+        op,
+        json!({"message_id":message_id,"task":key}),
+        vec![],
+    )?;
+    Ok(a.edit.task(key)?.status)
+}
+
+#[test]
+fn o7_negation_applies_to_requested_action_not_to_unrelated_instructions() {
+    let cancel = |text| try_dispatch_action(text, "iwork_cancel_task");
+    let retry = |text| try_dispatch_action(text, "iwork_retry_task");
+    assert_eq!(cancel("取消 FromLocal 项目中尚未结束的「待取消的草稿」任务。只取消这一项，保留草稿文件，不要创建其他任务。").unwrap(),Status::Cancelling);
+    assert_eq!(
+        cancel("不要开新任务，请取消 target。").unwrap(),
+        Status::Cancelling
+    );
+    assert_eq!(retry("重试 target，不要删除文件").unwrap(), Status::Queued);
+    assert_eq!(
+        retry("Please retry target, don't create a new task").unwrap(),
+        Status::Queued
+    );
+    assert_eq!(retry("重试失败的任务").unwrap(), Status::Queued);
+    assert_eq!(cancel("取消后续整理工作").unwrap(), Status::Cancelling);
+    for text in [
+        "请别取消 target。",
+        "禁止重试或取消 target",
+        "取消 target。如果出错也不要取消 target。不要创建任务。",
+        "不要取消 target。",
+        "别停止它",
+        "Stopwatch 的实现",
+        "查看「待取消的草稿」进度",
+        "怎么取消任务？",
+        "请问取消后能恢复吗",
+        "do not cancel target",
+        "取消按钮为什么是灰色？",
+        "只重试，不要取消 target",
+        "如果失败就取消它",
+    ] {
+        assert!(cancel(text).is_err(), "{text}");
+    }
+    for text in [
+        "不要重试",
+        "重试次数是多少？",
+        "是否可以再试一下？",
+        "只取消，不重试",
+        "Don't retry target",
+    ] {
+        assert!(retry(text).is_err(), "{text}");
+    }
+}
