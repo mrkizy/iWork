@@ -256,7 +256,7 @@ function LetterView(p:{id:string;after:()=>void}){
         <Show when={general()}>
           <Files items={a.files()} remove={a.remove}/>
           <div class="reply-input">
-            <textarea class="iw-input" aria-label="回复内容" ref={input} rows={2} value={text()} onPaste={a.paste} onInput={e=>type(e.currentTarget.value)}
+            <textarea data-accept-files class="iw-input" aria-label="回复内容" ref={input} rows={2} value={text()} onPaste={a.paste} onInput={e=>type(e.currentTarget.value)}
               placeholder={kind()==="review"?"填写退回意见，或附上验收说明…":"补充说明，也可以只用文字答复…"}/>
             <IconButton icon="paperclip" label="添加附件" onClick={a.pick}/>
           </div>

@@ -1,4 +1,6 @@
 //! 唯一的应用窗口。WebView 没有文件系统、进程或外部页面权限。
+#[cfg(target_os = "linux")]
+mod clipboard;
 mod dock;
 mod native;
 
@@ -82,6 +84,10 @@ async fn ui_intent(
                 .collect();
             let refs = native::import(&client, paths).await?;
             serde_json::to_vec(&refs).map_err(fault)?
+        }
+        #[cfg(target_os = "linux")]
+        "pick" if op == "clipboard" => {
+            serde_json::to_vec(&clipboard::files(&app, &client).await?).map_err(fault)?
         }
         "save" => {
             let filename = std::path::Path::new(get("name"))

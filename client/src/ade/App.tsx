@@ -77,7 +77,12 @@ export function App(props:{io:Transport}){
       detach=await props.io.attach(v.patch,v.focus,d=>{
         if(d.directory){v.projectPage();v.drop(d)}
         else if(d.files){
-          if(!document.querySelector("textarea"))v.focus();
+          const target=document.querySelector("textarea[data-accept-files]");
+          if(document.querySelector('[aria-modal="true"]')||(!target&&document.querySelector("textarea"))){
+            v.message("请在总入口、回复或插话输入框添加附件。");
+            return;
+          }
+          if(!target)v.focus();
           v.drop(d);
         }
       },v.message);

@@ -112,7 +112,14 @@ export function createAttachments(){
   const pick=()=>load(()=>v.io.call<FileRef[]>("pick","files"));
   function paste(e:ClipboardEvent){
     const items=Array.from(e.clipboardData?.files??[]);
-    if(!items.length)return;
+    if(!items.length){
+      // WebKitGTK 对系统图片及文件地址的粘贴事件可能不给 File。保留浏览器的普通文本粘贴。
+      const types=e.clipboardData?.types;
+      if(e.isTrusted && navigator.platform.startsWith("Linux") && (!types?.length||types.includes("text/uri-list"))){
+        void load(()=>v.io.call<FileRef[]>("pick","clipboard"));
+      }
+      return;
+    }
     e.preventDefault();
     if(items.some(f=>f.size>20*1024*1024)){
       v.message("单个附件不能超过 20 MB");
@@ -155,7 +162,7 @@ export function Composer(p:{placeholder:string;onSend:(text:string,files:FileRef
   createEffect(()=>{v.quickInput();if(p.home)queueMicrotask(()=>input?.focus())});
   return <div class="composer">
     <Files items={a.files()} remove={a.remove}/>
-    <textarea aria-label={p.home?"说出想法":"插话"} placeholder={p.placeholder} value={text()} rows={p.home?3:2}
+    <textarea data-accept-files aria-label={p.home?"说出想法":"插话"} placeholder={p.placeholder} value={text()} rows={p.home?3:2}
       ref={input} disabled={busy()} onInput={e=>{type(e.currentTarget.value);resize()}} onPaste={a.paste}
       onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();void send()}}}/>
     <div class="composer-tools">

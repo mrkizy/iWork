@@ -89,5 +89,10 @@ xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- \
 ```bash
 source "$RUN/display"
 python3 linux_native.py "$RUN" >"$RUN/check.jsonl"
+python3 linux_files.py "$RUN" >"$RUN/files.jsonl"
 touch "$RUN/stop"
 ```
+
+## Linux 原生附件与项目拖放（A-1、A-2、AC33、AC34）
+
+上面第二个脚本在同一隔离桌面和测试目录内运行。另需 xclip、GTK 3 Python 绑定、Git 已配置的测试身份以及桌面上未被其他窗口遮挡的 iWork 输入框。不会配置当前用户的提交身份。用系统文件框选中普通文本、恰好 20 MiB 和再多一个字节的文件，通过外部 GTK 窗口向 iWork 拖入含中文与空格的文件，再从系统剪贴板粘贴 PNG、本机文件与普通文字。上传成功不仅检查界面文件名，还核对测试目录中制品的路径摘要及每个字节。拒绝超限时保留 size-over.png 供检查。最后拖入目录、确认初始化，并从版本库的首次提交读回原始测试内容。

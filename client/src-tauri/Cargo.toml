@@ -21,6 +21,10 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "fs", "process"] }
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# 与 Tauri、rfd 共用一个 GTK 3。仅在系统粘贴事件里补取 WebKitGTK 没有交付的文件。
+gtk.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Dock 角标与跳动、退出菜单的 Option 替换项（T09 方案 2.8、Q16）
 objc2.workspace = true

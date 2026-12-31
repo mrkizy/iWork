@@ -2701,6 +2701,7 @@ dependencies = [
 name = "iwork-client"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "iwork-client-core",
  "iwork-ipc",
  "iwork-proto",
