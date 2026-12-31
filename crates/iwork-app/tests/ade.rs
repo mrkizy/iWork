@@ -281,10 +281,19 @@ fn t6_t7_topic_reply_does_not_ask_parent_to_poll() {
 }
 
 fn dispatch_named_action(text: &str, op: &str, target: &str) -> Result<Status> {
+    dispatch_named_action_in("Paper14", text, op, target)
+}
+
+fn dispatch_named_action_in(project: &str, text: &str, op: &str, target: &str) -> Result<Status> {
     let mut b = board();
+    b.projects.get_mut("A").unwrap().name = project.into();
     for (key, title, parent) in [
         ("target", "待取消的草稿", ""),
         ("pronoun", "它", ""),
+        ("local", "双项目", ""),
+        ("with_of", "新的标题", ""),
+        ("task_start", "任务计划", ""),
+        ("remote", "双项目", ""),
         ("arch", "桥洞长命令", ""),
         ("follow", "桥洞后续", ""),
         ("watch", "表盘终止准备", ""),
@@ -298,7 +307,7 @@ fn dispatch_named_action(text: &str, op: &str, target: &str) -> Result<Status> {
             Task {
                 id: key.into(),
                 title: title.into(),
-                project: "A".into(),
+                project: if key == "remote" { "B" } else { "A" }.into(),
                 root: if parent.is_empty() { key } else { parent }.into(),
                 parent: parent.into(),
                 depth: if parent.is_empty() { 1 } else { 2 },
@@ -602,5 +611,61 @@ fn o7_explicit_action_does_not_extend_to_a_different_named_task() {
         ("取消它，但不要取消桥洞后续。", "arch"),
     ] {
         assert!(cancel(text, target).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn o7_reverse_order_exclusions_and_project_qualified_targets() {
+    let cancel = |text, task| dispatch_named_action_in("Paper15", text, "iwork_cancel_task", task);
+    for text in [
+        "请不要取消「表盘终止准备」，只取消 Paper15 的「桥洞后续」。这次明确只取消后一项，不要重试或新建。",
+        "请不要取消「表盘终止准备」，只取消 Paper15 的「桥洞后续」。",
+        "不要取消表盘终止准备。请现在取消 Paper15 的任务「桥洞后续」。",
+        "不要取消 Paper15 的『表盘终止准备』，取消 Paper15 项目的桥洞后续。",
+        "请取消 Paper15的桥洞后续，不要取消表盘终止准备。",
+    ] {
+        assert_eq!(
+            cancel(text, "follow").unwrap(),
+            Status::Cancelling,
+            "{text}"
+        );
+        for other in ["arch", "watch", "first"] {
+            assert!(cancel(text, other).is_err(), "{text}: {other}");
+        }
+    }
+    let retry = |text, task| dispatch_named_action_in("Paper15", text, "iwork_retry_task", task);
+    for text in [
+        "不要重试表盘终止准备，只重试「Paper15」的「新的标题」。",
+        "只重试 Paper15 的新的标题，不要重试桥洞后续。",
+    ] {
+        assert_eq!(retry(text, "with_of").unwrap(), Status::Queued);
+        assert!(retry(text, "follow").is_err());
+    }
+    assert_eq!(
+        retry(
+            "只重试 Paper15 的任务计划，不要重试桥洞后续。",
+            "task_start"
+        )
+        .unwrap(),
+        Status::Queued
+    );
+    let same = "重试 B 的「双项目」，不要重试 Paper15 的「双项目」。";
+    assert_eq!(retry(same, "remote").unwrap(), Status::Queued);
+    assert!(retry(same, "local").is_err());
+    for (text, task) in [
+        ("只取消 Paper15 的「双项目」。", "remote"),
+        ("取消 Paper15 的「同一个标题」。", "first"),
+        ("取消未知项目的「双项目」。", "remote"),
+        ("取消 Paper15 的「桥洞后续」。只取消后一项。", "watch"),
+        (
+            "不要取消 Paper15 的桥面交付，只取消 Paper15 的「桥洞长命令」。",
+            "arch",
+        ),
+        (
+            "请不要取消「表盘终止准备」，只取消 Paper15 的「表盘终止准备」。",
+            "watch",
+        ),
+    ] {
+        assert!(cancel(text, task).is_err(), "{text}: {task}");
     }
 }

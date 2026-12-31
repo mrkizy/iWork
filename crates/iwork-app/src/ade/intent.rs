@@ -37,30 +37,103 @@ fn object_text(text: &str) -> &str {
         .trim()
 }
 
-fn named<'a>(board: &'a Board, text: &str) -> Option<&'a str> {
+// 自然语言描述仍由总入口匹配。明确给出的标题或编号必须唯一，不能回退为模糊描述。
+enum Name<'a> {
+    Described,
+    Ambiguous,
+    Task(&'a str),
+}
+
+fn lookup<'a>(board: &'a Board, name: &str, project: Option<&str>) -> Name<'a> {
+    let mut matches = board.tasks.values().filter(|task| {
+        (task.id.eq_ignore_ascii_case(name) || task.title.to_lowercase() == name)
+            && project.is_none_or(|key| {
+                board
+                    .projects
+                    .get(&task.project)
+                    .is_some_and(|p| p.id.eq_ignore_ascii_case(key) || p.name.to_lowercase() == key)
+            })
+    });
+    match (matches.next(), matches.next()) {
+        (None, _) => Name::Described,
+        (Some(task), None) => Name::Task(&task.id),
+        _ => Name::Ambiguous,
+    }
+}
+
+fn unquote(text: &str) -> Option<&str> {
+    QUOTES.iter().find_map(|&(start, end)| {
+        text.strip_prefix(start)?
+            .strip_suffix(end)
+            .filter(|s| !s.contains(end))
+    })
+}
+
+fn named<'a>(board: &'a Board, text: &str) -> Name<'a> {
     let raw = object_text(text);
     if matches!(
         raw,
-        "它" | "它们" | "该任务" | "这个任务" | "it" | "them" | "this task"
+        "" | "它" | "它们" | "该任务" | "这个任务" | "it" | "them" | "this task"
     ) {
-        return None;
+        return Name::Described;
     }
-    let name = QUOTES
-        .iter()
-        .find_map(|&(start, end)| {
-            let (before, body) = raw.strip_suffix(end)?.split_once(start)?;
-            (before.trim().is_empty() || before.trim_end().ends_with("任务")).then_some(body)
-        })
-        .unwrap_or(raw);
-    if name.is_empty() {
-        return None;
+    let plain = raw.strip_prefix("任务").map(str::trim_start).unwrap_or(raw);
+    if let Some(title) = unquote(plain) {
+        return match lookup(board, title, None) {
+            Name::Described => Name::Ambiguous,
+            found => found,
+        };
     }
-    let mut matches = board
-        .tasks
-        .values()
-        .filter(|t| t.id.eq_ignore_ascii_case(name) || t.title.to_lowercase() == name);
-    let task = matches.next()?;
-    matches.next().is_none().then_some(task.id.as_str())
+    let complete = lookup(board, raw, None);
+    if !matches!(complete, Name::Described) {
+        return complete;
+    }
+    // 「的」可能也在项目名或标题中，检查引号外的切分，结果不唯一就不执行。
+    let known = |s: &str| {
+        board
+            .projects
+            .values()
+            .any(|p| p.id.eq_ignore_ascii_case(s) || p.name.to_lowercase() == s)
+    };
+    let mut qualified = false;
+    let mut selected = None;
+    for (index, _) in outside_titles(raw).match_indices('的') {
+        let prefix = raw[..index].trim();
+        let prefix = if known(prefix) {
+            prefix
+        } else {
+            prefix.strip_suffix("项目").unwrap_or(prefix).trim_end()
+        };
+        let project = unquote(prefix).unwrap_or(prefix);
+        let name = raw[index + '的'.len_utf8()..].trim_start();
+        let short = name
+            .strip_prefix("任务")
+            .map(str::trim_start)
+            .unwrap_or(name);
+        let title = unquote(short);
+        if !known(project) {
+            qualified |= title.is_some();
+            continue;
+        }
+        qualified = true;
+        let exact = lookup(board, title.unwrap_or(name), Some(project));
+        let result = match exact {
+            Name::Described if short != name && title.is_none() => {
+                lookup(board, short, Some(project))
+            }
+            found => found,
+        };
+        match result {
+            Name::Described => (),
+            Name::Task(id) if selected.is_none_or(|key| key == id) => selected = Some(id),
+            _ => return Name::Ambiguous,
+        }
+    }
+    match selected {
+        Some(id) => Name::Task(id),
+        None if qualified => Name::Ambiguous,
+        None => Name::Described,
+    }
 }
 
 // 只有每个被排除对象都能唯一识别、且不会受到本次调用影响时，才允许同一条消息另有肯定指令。
@@ -85,13 +158,13 @@ fn other_tasks(board: &Board, target: &str, cancel: bool, text: &str) -> bool {
             .any(|id| id != target && board.tasks.get(id).is_some_and(|t| !t.status.ended()));
     }
     let separate = |id: &str| !affected.iter().any(|x| x == id);
-    if let Some(id) = named(board, text) {
+    if let Name::Task(id) = named(board, text) {
         return separate(id);
     }
     text.split(['、', '和', '或', '与'])
         .flat_map(|s| s.split(" or "))
         .flat_map(|s| s.split(" and "))
-        .all(|s| named(board, s).is_some_and(separate))
+        .all(|s| matches!(named(board,s),Name::Task(id) if separate(id)))
 }
 
 fn part_of_word(ch: char) -> bool {
@@ -117,6 +190,7 @@ pub(super) fn requested(board: &Board, target: &str, original: &str, cancel: boo
     let mut rest = original.as_str();
     let mut has_exclusions = false;
     let mut names_target = false;
+    let mut has_names = false;
     let mut found = false;
     for sentence in input.split_inclusive(['。', '！', '？', '!', '?', '\n', '；', ';']) {
         let uncertain = sentence.ends_with(['？', '?'])
@@ -160,16 +234,18 @@ pub(super) fn requested(board: &Board, target: &str, original: &str, cancel: boo
                     {
                         continue;
                     }
-                    if let Some(id) = named(board, object) {
-                        if id != target {
-                            continue;
+                    match named(board, object) {
+                        Name::Described => found = true,
+                        Name::Ambiguous => return false,
+                        Name::Task(id) => {
+                            has_names = true;
+                            names_target |= id == target;
+                            break 'verbs;
                         }
-                        names_target = true;
                     }
-                    found = true;
                 }
             }
         }
     }
-    found && (!has_exclusions || names_target)
+    names_target || (found && !has_names && !has_exclusions)
 }
