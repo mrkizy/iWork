@@ -198,13 +198,15 @@ impl Writer {
         let repo = PathBuf::from(&project.path);
         let result = result.and_then(|report| {
             if landing {
-                self.spaces.land(&repo, t, &report.expected)?;
+                self.spaces
+                    .land(&repo, t, &report.expected, &report.evidence.revision)?;
             } else if !independent(&self.board, t) && t.has_branch() && t.pending.is_empty() {
                 let parent = &self.board.tasks[&t.parent];
                 if parent.status == Status::Cancelling || parent.status.ended() {
                     return Err(Fault::conflict("上级任务已停止，保留分支"));
                 }
-                self.spaces.integrate(parent, t)?;
+                self.spaces
+                    .integrate(parent, t, &report.evidence.revision)?;
             }
             Ok(report.evidence)
         });

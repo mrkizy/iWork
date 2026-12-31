@@ -75,6 +75,16 @@ fn checkout(t: &Task) -> Result<&Path> {
     Ok(path)
 }
 
+fn verified<'a>(t: &'a Task, checked: &str) -> Result<&'a Path> {
+    let dir = checkout(t)?;
+    if revision(dir, "HEAD")? != checked || dirty(dir)? {
+        return Err(Fault::conflict(
+            "检查期间任务分支或工作区发生变化，请重新检查后合入",
+        ));
+    }
+    Ok(dir)
+}
+
 fn ancestor(dir: &Path, a: &str, b: &str) -> Result<bool> {
     let out = run(dir, &["merge-base", "--is-ancestor", a, b])?;
     match out.status.code() {
@@ -302,44 +312,51 @@ impl Workspaces for TaskWorkspaces {
         ))
     }
 
-    fn integrate(&self, parent: &Task, child: &Task) -> Result<()> {
+    fn integrate(&self, parent: &Task, child: &Task, checked: &str) -> Result<()> {
         if parent.project != child.project {
             return Err(Fault::invalid("跨项目任务不能合入父分支"));
         }
         if !child.has_branch() {
             return Ok(());
         }
-        let dir = checkout(parent)?;
-        let rev = revision(checkout(child)?, "HEAD")?;
-        merge(dir, &rev)
+        if child.workspace.target != parent.workspace.branch {
+            return Err(Fault::conflict("子任务的合入目标与父分支不一致"));
+        }
+        verified(child, checked)?;
+        merge(checkout(parent)?, checked)
     }
     fn sync_target(&self, repo: &Path, t: &Task) -> Result<String> {
         clean_target(repo, t)?;
         let target = revision(repo, &format!("refs/heads/{}", t.workspace.target))?;
-        merge(checkout(t)?, &target)?;
+        let dir = checkout(t)?;
+        let incoming = revision(dir, "HEAD")?;
+        if incoming == t.workspace.base || !ancestor(dir, &incoming, &target)? {
+            merge(dir, &target)?;
+        }
         Ok(target)
     }
-    fn land(&self, repo: &Path, t: &Task, expected: &str) -> Result<()> {
-        let dir = checkout(t)?;
-        if dirty(dir)? {
-            return Err(Fault::conflict("检查后工作区出现未提交改动，未合入"));
-        }
+    fn land(&self, repo: &Path, t: &Task, expected: &str, checked: &str) -> Result<()> {
+        let dir = verified(t, checked)?;
         let branch_ref = format!("refs/heads/{}", t.workspace.target);
-        if revision(repo, &branch_ref)? != expected || !ancestor(dir, expected, "HEAD")? {
+        if revision(repo, &branch_ref)? != expected {
             return Err(Fault::conflict("检查期间目标分支发生变化，请重新合入"));
         }
-        let incoming = revision(dir, "HEAD")?;
+        if ancestor(dir, checked, expected)? {
+            return Ok(());
+        }
+        if !ancestor(dir, expected, checked)? {
+            return Err(Fault::conflict(
+                "已检查的提交未包含最新目标分支，请重新合入",
+            ));
+        }
         if let Some(path) = clean_target(repo, t)? {
             if branch(&path)? != t.workspace.target || revision(&path, "HEAD")? != expected {
                 return Err(Fault::conflict("目标工作副本已切换，请重新检查"));
             }
-            return merge(&path, &incoming);
-        }
-        if ancestor(dir, &incoming, expected)? {
-            return Ok(());
+            return merge(&path, checked);
         }
         // 目标没有检出时，从已经包含目标的树建合并提交，再以旧版本为条件原子更新引用。
-        let tree = git(dir, &["rev-parse", "HEAD^{tree}"])?;
+        let tree = git(dir, &["rev-parse", &format!("{checked}^{{tree}}")])?;
         let commit = git(
             repo,
             &[
@@ -348,13 +365,20 @@ impl Workspaces for TaskWorkspaces {
                 "-p",
                 expected,
                 "-p",
-                &incoming,
+                checked,
                 "-m",
                 &format!("Merge task {}", t.id),
             ],
         )?;
         git(repo, &["update-ref", &branch_ref, &commit, expected])?;
         Ok(())
+    }
+    fn incorporated(&self, repo: &Path, t: &Task, checked: &str) -> Result<bool> {
+        if checked.is_empty() || revision(repo, checked)? != checked {
+            return Err(Fault::conflict("无法确认检查时的提交，已保留原工作区"));
+        }
+        let target = revision(repo, &format!("refs/heads/{}", t.workspace.target))?;
+        ancestor(repo, checked, &target)
     }
     fn clean(&self, repo: &Path, t: &Task, drop_branch: bool) -> Result<()> {
         if !t.workspace.merged || t.workspace.branch != format!("iwork/{}", t.id) {

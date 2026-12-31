@@ -58,9 +58,10 @@ pub trait Workspaces: Send + Sync + 'static {
     fn collect(&self, repo: &Path, task: &Task, parent: Option<&Task>) -> Result<Workspace>;
     fn checkpoint(&self, task: &Task) -> Result<String>;
     fn changes(&self, task: &Task) -> Result<(String, Vec<u8>)>;
-    fn integrate(&self, parent: &Task, child: &Task) -> Result<()>;
+    fn integrate(&self, parent: &Task, child: &Task, checked: &str) -> Result<()>;
     fn sync_target(&self, repo: &Path, task: &Task) -> Result<String>;
-    fn land(&self, repo: &Path, task: &Task, expected: &str) -> Result<()>;
+    fn land(&self, repo: &Path, task: &Task, expected: &str, checked: &str) -> Result<()>;
+    fn incorporated(&self, repo: &Path, task: &Task, checked: &str) -> Result<bool>;
     fn clean(&self, repo: &Path, task: &Task, drop_branch: bool) -> Result<()>;
 }
 

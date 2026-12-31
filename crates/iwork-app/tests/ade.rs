@@ -24,13 +24,16 @@ impl Workspaces for NoIo {
     fn changes(&self, _: &Task) -> Result<(String, Vec<u8>)> {
         panic!()
     }
-    fn integrate(&self, _: &Task, _: &Task) -> Result<()> {
+    fn integrate(&self, _: &Task, _: &Task, _: &str) -> Result<()> {
         panic!()
     }
     fn sync_target(&self, _: &Path, _: &Task) -> Result<String> {
         panic!()
     }
-    fn land(&self, _: &Path, _: &Task, _: &str) -> Result<()> {
+    fn incorporated(&self, _: &Path, _: &Task, _: &str) -> Result<bool> {
+        panic!()
+    }
+    fn land(&self, _: &Path, _: &Task, _: &str, _: &str) -> Result<()> {
         panic!()
     }
     fn clean(&self, _: &Path, _: &Task, _: bool) -> Result<()> {
