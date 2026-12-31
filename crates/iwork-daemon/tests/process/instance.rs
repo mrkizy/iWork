@@ -15,7 +15,9 @@ const CROWDED_START: Duration = Duration::from_secs(90);
 #[test]
 fn ten_concurrent_starts_one_survives() {
     let sb = Sandbox::new();
-    let mut ds: Vec<_> = (0..10).map(|_| sb.spawn(&[], &[])).collect();
+    let mut ds: Vec<_> = (0..10)
+        .map(|_| sb.spawn(&[], &[("PATH", "/usr/bin:/bin")]))
+        .collect();
     // 十个进程在拿锁（启动表第 3 步）之前都要先算运行映像身份（第 1 步；Linux 上是对整个调试构建算
     // SHA-256），在核数少的 CI 机器上会挤在一起，所以给它单独放宽时限。
     let deadline = Instant::now() + CROWDED_START;
@@ -42,12 +44,31 @@ fn ten_concurrent_starts_one_survives() {
     sb.wait_ready(pid, START);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ds[survivor].try_exit().is_none(), "活下来的那个不该退出");
+    // 新库只允许一次初始设置和两条厂商检测。检测在就绪后异步发生，等它完成再检查握手水位。
+    let db =
+        rusqlite::Connection::open_with_flags(sb.db(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    loop {
+        let providers: i64 = db
+            .query_row(
+                "SELECT count(*) FROM ade_projection WHERE collection='providers'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if providers == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "厂商检测未完成");
+        std::thread::sleep(Duration::from_millis(25));
+    }
     let welcome = crate::support::rt().block_on(async {
         let (c, _in) = sb.connect().await.expect("握手");
         c.welcome().clone()
     });
-    // 只有活下来的那个写过库：启动表第 9 步登记的运行时那一行与内置助手（T10a 方案 2.8 第 1、1a 步）
-    assert_eq!(welcome.head_seq, 2, "库只被活下来的那个写过");
+    assert_eq!(welcome.head_seq, 3, "只有初始设置和两家厂商");
+    let rows:(i64,i64,i64)=db.query_row("SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM ade_projection WHERE collection='settings'), (SELECT count(*) FROM commands WHERE command_id='ade:import:3')",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(rows, (3, 1, 1), "初始化只执行了一次");
     assert_eq!(rendezvous::read_lock_info(&sb.run_dir()).unwrap().pid, pid);
 }
 
