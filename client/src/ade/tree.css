@@ -3,13 +3,13 @@
 .search input {padding-left:34px}
 .canvas-wrap {flex:1;min-width:0;min-height:0;position:relative;display:flex;background:var(--surf2)}
 .canvas {
-  flex:1;position:relative;min-width:0;min-height:0;overflow:auto;cursor:grab;overscroll-behavior:contain;
+  flex:1;position:relative;min-width:0;min-height:0;overflow:auto;cursor:grab;overscroll-behavior:contain;overflow-anchor:none;
   background-image:radial-gradient(circle,var(--line) .7px,transparent .9px);
   background-size:20px 20px;
 }
 .canvas:active {cursor:grabbing}
 .extent {position:relative;overflow:hidden;min-width:100%;min-height:100%}
-.scene {position:absolute;left:0;top:0;transform-origin:0 0;isolation:isolate;}
+.scene {position:absolute;left:0;top:0;transform-origin:0 0;contain:layout paint;}
 .links {stroke:var(--line);stroke-width:1.7;fill:none;pointer-events:none;display:block;position:absolute;left:0;top:0}
 .tree-card {position:absolute;left:0;top:0;border-radius:var(--r-xl);border:1px solid var(--bd2);background:var(--surf);box-shadow:var(--shadow-seg);color:var(--tx)}
 .tree-card.marked {border-color:var(--brand);box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 13%,transparent)}
