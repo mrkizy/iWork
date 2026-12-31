@@ -105,6 +105,9 @@ impl<'a> Edit<'a> {
         })?;
         t.status = status;
         t.wait = wait;
+        if status == Status::Cancelling {
+            t.validation = None;
+        }
         t.ended = status.ended().then_some(now);
         if status == Status::Queued {
             t.priority = true;

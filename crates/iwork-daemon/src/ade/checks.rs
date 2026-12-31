@@ -190,6 +190,35 @@ async fn validate(
 }
 
 impl Writer {
+    pub(super) fn reconcile_merges(&mut self) -> Result<()> {
+        let pending: Vec<_> = self
+            .board
+            .tasks
+            .values()
+            .filter(|t| t.validation == Some(Validation::Integrating))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in pending {
+            let task = &self.board.tasks[&id];
+            let landing = task.merging;
+            let project = self
+                .board
+                .projects
+                .get(&task.project)
+                .ok_or_else(|| Fault::missing("找不到中断合入的项目"))?;
+            let repo = PathBuf::from(&project.path);
+            let delivery = self
+                .board
+                .deliveries
+                .get(&task.delivery)
+                .ok_or_else(|| Fault::missing("找不到中断合入的交付记录"))?;
+            let incorporated = self.spaces.incorporated(&repo, task, &delivery.revision);
+            self.change(|e| e.reconcile_merge(&id, incorporated))?;
+            self.clean_merged(&repo, &id, landing);
+        }
+        Ok(())
+    }
+
     pub(super) fn check(&mut self, task: &str, landing: bool) -> Result<()> {
         let t = self.board.tasks[task].clone();
         let project = self
@@ -198,6 +227,7 @@ impl Writer {
             .get(&t.project)
             .ok_or_else(|| Fault::missing("找不到任务的项目"))?
             .clone();
+        self.change(|e| e.begin_check(task))?;
         let cancel = CancellationToken::new();
         self.runs.insert(
             task.to_string(),
@@ -239,11 +269,18 @@ impl Writer {
         }
         let project = &self.board.projects[&t.project];
         let repo = PathBuf::from(&project.path);
+        let integrate = !independent(&self.board, t) && t.has_branch() && t.pending.is_empty();
+        if (landing || integrate)
+            && let Ok(report) = &result
+        {
+            self.change(|e| e.prepare_merge(task, report.evidence.clone()))?;
+        }
+        let t = &self.board.tasks[task];
         let result = result.and_then(|report| {
             if landing {
                 self.spaces
                     .land(&repo, t, &report.expected, &report.evidence.revision)?;
-            } else if !independent(&self.board, t) && t.has_branch() && t.pending.is_empty() {
+            } else if integrate {
                 let parent = &self.board.tasks[&t.parent];
                 if parent.status == Status::Cancelling || parent.status.ended() {
                     return Err(Fault::conflict("上级任务已停止，保留分支"));
@@ -262,6 +299,11 @@ impl Writer {
                 Err(f) => e.failed_check(task, &f.message),
             }
         })?;
+        self.clean_merged(&repo, task, landing);
+        Ok(())
+    }
+
+    fn clean_merged(&self, repo: &Path, task: &str, landing: bool) {
         let t = &self.board.tasks[task];
         if t.workspace.merged {
             let mut tasks = if landing {
@@ -275,12 +317,11 @@ impl Writer {
             };
             tasks.sort_by_key(|v| std::cmp::Reverse(v.depth));
             for done in tasks {
-                if let Err(f) = self.spaces.clean(&repo, done, landing) {
+                if let Err(f) = self.spaces.clean(repo, done, landing) {
                     self.diagnostic(&format!("已合入，清理未完成。{}", f.message));
                 }
             }
         }
-        Ok(())
     }
 }
 

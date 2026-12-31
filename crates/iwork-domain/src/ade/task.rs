@@ -23,6 +23,14 @@ pub enum Wait {
     Children,
 }
 
+/// 未设置时尚未派发检查。合入前的提交与检查证据保存在对应的交付中。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Validation {
+    Running,
+    Integrating,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Start,
@@ -143,6 +151,8 @@ pub struct Task {
     pub migrated: bool,
     pub form: Id,
     pub merging: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation: Option<Validation>,
     pub attempt: Id,
 }
 

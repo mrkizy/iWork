@@ -26,7 +26,12 @@ impl Edit<'_> {
     pub fn recover(&mut self) -> Result<()> {
         for id in self.board.tasks.keys().cloned().collect::<Vec<_>>() {
             let t = self.task(&id)?;
-            if t.status == Status::Active {
+            if t.validation == Some(Validation::Running) {
+                self.interrupted_check(
+                    &id,
+                    "后台退出导致检查中断，已停止本次检查。请核对已有进度后再提交。",
+                )?;
+            } else if t.status == Status::Active {
                 self.close_form(&id)?;
                 let current = self.change(&id)?;
 

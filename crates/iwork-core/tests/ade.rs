@@ -611,3 +611,134 @@ fn r6_optional_choices_need_content_or_an_explicit_decline() {
     let declined = e.reply(&key, answer("decline")).unwrap();
     assert_eq!(declined.form.unwrap()["action"], "decline");
 }
+
+#[test]
+fn t7_ac10_interrupted_checks_are_not_replayed_from_persisted_state() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 4, next);
+    let id = active(&mut e);
+    deliver(&mut e, &id);
+    let mut persisted = serde_json::to_value(&*e.board).unwrap();
+    persisted["tasks"][&id]["validation"] = json!("running");
+    let mut copy: Board = serde_json::from_value(persisted).unwrap();
+    let mut restarted = Edit::new(&mut copy, 5, next);
+    restarted.recover().unwrap();
+    restarted.recover().unwrap();
+    assert_eq!(restarted.task(&id).unwrap().status, Status::Queued);
+    assert_eq!(restarted.task(&id).unwrap().check_failures, 1);
+    let t = restarted.task(&id).unwrap();
+    assert_eq!(t.pending.len(), 1);
+    assert!(t.pending[0].text.contains("中断"));
+    assert_ne!(
+        next_work(restarted.board, &BTreeSet::new()),
+        Some(Work::Check(id))
+    );
+}
+
+fn checked_report() -> Evidence {
+    Evidence {
+        revision: "proof".into(),
+        checks: "通过".into(),
+        changes: "1 个文件".into(),
+        diff: None,
+    }
+}
+
+#[test]
+fn t9_ac10_target_landing_reconciles_both_sides_of_the_commit_boundary() {
+    for incorporated in [Some(true), Some(false), None] {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 4, next);
+        let id = active(&mut e);
+        e.change(&id).unwrap().write_code = true;
+        deliver(&mut e, &id);
+        e.begin_check(&id).unwrap();
+        assert!(e.prepare_merge(&id, checked_report()).is_err());
+        e.passed(&id, checked_report()).unwrap();
+        let letter = e.board.letters.values().next().unwrap().id.clone();
+        e.reply(&letter, answer("merge")).unwrap();
+        e.begin_check(&id).unwrap();
+        assert!(e.begin_check(&id).is_err());
+        e.prepare_merge(&id, checked_report()).unwrap();
+        let serialized = serde_json::to_vec(&*e.board).unwrap();
+        let mut copy: Board = serde_json::from_slice(&serialized).unwrap();
+        let mut e = Edit::new(&mut copy, 5, next);
+        e.recover().unwrap();
+        e.reconcile_merge(
+            &id,
+            incorporated.ok_or_else(|| Fault::unavailable("项目不可用")),
+        )
+        .unwrap();
+        assert!(e.reconcile_merge(&id, Ok(true)).is_err());
+        e.recover().unwrap();
+        let t = e.task(&id).unwrap();
+        assert!(!t.merging && t.validation.is_none());
+        assert_eq!(t.workspace.merged, incorporated == Some(true));
+        if incorporated == Some(true) {
+            assert_eq!(t.status, Status::Completed);
+            assert!(!pending(e.board, &id));
+            assert_eq!(e.board.deliveries[&t.delivery].revision, "proof");
+        } else {
+            assert_eq!(t.status, Status::ReviewReady);
+            let pending = e
+                .board
+                .letters
+                .values()
+                .filter(|l| l.state == LetterState::Pending)
+                .collect::<Vec<_>>();
+            assert_eq!(pending.len(), 1);
+            assert!(
+                pending[0].body["failure"]
+                    .as_str()
+                    .unwrap()
+                    .contains("中断")
+            );
+        }
+        assert!(next_work(e.board, &BTreeSet::new()).is_none());
+    }
+}
+
+#[test]
+fn t7_ac10_interrupted_integration_returns_one_result_only_after_confirmation_by_the_provider() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let parent = active(&mut e);
+    let child = spawn(&mut e, &parent);
+    e.change(&child).unwrap().write_code = true;
+    e.end_turn(&parent).unwrap();
+    e.start(&child).unwrap();
+    deliver(&mut e, &child);
+    e.begin_check(&child).unwrap();
+    assert!(e.prepare_merge(&child, Evidence::default()).is_err());
+    e.prepare_merge(&child, checked_report()).unwrap();
+    assert!(e.task(&parent).unwrap().pending.is_empty());
+    e.recover().unwrap();
+    e.reconcile_merge(&child, Ok(true)).unwrap();
+    e.recover().unwrap();
+    assert_eq!(e.task(&child).unwrap().status, Status::Completed);
+    assert!(e.task(&child).unwrap().workspace.merged);
+    let p = e.task(&parent).unwrap();
+    assert_eq!(p.status, Status::Queued);
+    assert_eq!(p.pending.len(), 1);
+    assert!(p.pending[0].text.contains("1 个文件"));
+}
+
+#[test]
+fn t9_ac10_check_interrupted_after_user_selection_requires_a_new_decision() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 1, next);
+    let id = active(&mut e);
+    e.change(&id).unwrap().write_code = true;
+    deliver(&mut e, &id);
+    e.passed(&id, checked_report()).unwrap();
+    let letter = e.board.letters.values().next().unwrap().id.clone();
+    e.reply(&letter, answer("merge")).unwrap();
+    e.begin_check(&id).unwrap();
+    e.recover().unwrap();
+    e.recover().unwrap();
+    assert_eq!(e.task(&id).unwrap().status, Status::ReviewReady);
+    assert!(!e.task(&id).unwrap().merging);
+    assert_eq!(e.board.letters.len(), 2);
+    assert_eq!(e.board.letters[&letter].state, LetterState::Answered);
+    assert!(next_work(e.board, &BTreeSet::new()).is_none());
+}

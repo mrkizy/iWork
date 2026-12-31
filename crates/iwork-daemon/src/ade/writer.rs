@@ -87,7 +87,8 @@ impl Writer {
                 project.missing = !Path::new(&project.path).is_dir();
             }
             Ok(())
-        })
+        })?;
+        self.reconcile_merges()
     }
 
     pub(super) async fn run(

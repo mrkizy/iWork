@@ -10,6 +10,71 @@ pub struct Evidence {
 }
 
 impl Edit<'_> {
+    pub fn begin_check(&mut self, id: &str) -> Result<()> {
+        let t = self.change(id)?;
+        if t.validation.is_some()
+            || (t.status != Status::Validating && !t.merging)
+            || t.delivery.is_empty()
+        {
+            return Err(Fault::conflict("此次交付无法开始检查"));
+        }
+        t.validation = Some(Validation::Running);
+        Ok(())
+    }
+
+    pub fn prepare_merge(&mut self, id: &str, evidence: Evidence) -> Result<()> {
+        let t = self.task(id)?;
+        if t.validation != Some(Validation::Running)
+            || !t.has_branch()
+            || evidence.revision.is_empty()
+            || (!t.merging && independent(self.board, t))
+        {
+            return Err(Fault::conflict("交付没有对应的已检查提交或合入请求"));
+        }
+        self.evidence(id, evidence)?;
+        self.change(id)?.validation = Some(Validation::Integrating);
+        Ok(())
+    }
+
+    pub fn reconcile_merge(&mut self, id: &str, incorporated: Result<bool>) -> Result<()> {
+        let t = self.task(id)?;
+        if t.validation != Some(Validation::Integrating) {
+            return Err(Fault::conflict("此任务没有需要核对的合入"));
+        }
+        let landing = t.merging;
+        match incorporated {
+            Ok(true) => {
+                let d = self.delivery_mut(id)?;
+                let verified = Evidence {
+                    changes: d.changes.clone(),
+                    revision: d.revision.clone(),
+                    checks: d.checks.clone(),
+                    diff: d.diff.clone(),
+                };
+                if landing {
+                    self.landed(id, Ok(verified))
+                } else {
+                    self.passed(id, verified)
+                }
+            }
+            Ok(false) => {
+                self.interrupted_check(id, "合入中断，目标分支未包含本次检查的提交，工作区已保留。")
+            }
+            Err(error) => self.interrupted_check(
+                id,
+                &format!("合入中断，无法确认结果，请核对工作区。{}", error.message),
+            ),
+        }
+    }
+
+    pub(super) fn interrupted_check(&mut self, id: &str, reason: &str) -> Result<()> {
+        if self.task(id)?.merging {
+            self.landed(id, Err(Fault::conflict(reason)))
+        } else {
+            self.failed_check(id, reason)
+        }
+    }
+
     pub fn submit(&mut self, id: &str, data: &Value, files: Vec<FileRef>) -> Result<Id> {
         let t = self.task(id)?;
         if t.status != Status::Active || !t.delivery.is_empty() {
@@ -82,6 +147,7 @@ impl Edit<'_> {
     }
     pub fn passed(&mut self, id: &str, result: Evidence) -> Result<()> {
         self.evidence(id, result)?;
+        self.change(id)?.validation = None;
         self.change(id)?.check_failures = 0;
         if !self.task(id)?.pending.is_empty() {
             self.finish_delivery(id, "superseded")?;
@@ -104,6 +170,7 @@ impl Edit<'_> {
         self.delivery_mut(id)?.checks = reason.into();
         self.finish_delivery(id, "failed")?;
         let t = self.change(id)?;
+        t.validation = None;
         t.check_failures += 1;
         self.system(id, format!("检查或合并失败，请修复后重新交付。\n{reason}"))?;
         if self.task(id)?.check_failures >= CHECK_FAILURES {
@@ -121,6 +188,7 @@ impl Edit<'_> {
 
     pub fn landed(&mut self, id: &str, result: Result<Evidence>) -> Result<()> {
         let t = self.change(id)?;
+        t.validation = None;
         t.merging = false;
         let finished = t.status == Status::Completed;
         match result {
