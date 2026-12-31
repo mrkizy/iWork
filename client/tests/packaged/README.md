@@ -51,3 +51,43 @@ python3 client/tests/packaged/run.py "$RUN" metrics
 ```
 
 `baseline` 不操作控件，`zoom` 连续点击缩放，`scroll` 在已打开的执行记录中上、下滚动，`type` 对空白输入框作不发送的输入和删除。后两项分别要求打开记录页、空输入框。仅用 `visible` 为真、`visibility` 为 visible、`hidden` 为 0、`complete` 为真、`changed` 等于 `target` 且没有 error 的样本。4 个或 16 个真实并发、负载与内存由外部观察，必须同时附上。脚本调度事件到下一帧只用作定位，硬件按键到显示的时间单独判断。锁屏、后台窗口的无样本不能作为零毫秒。用 `metrics '{"stop":true}'` 终止当前采样。宿主启动后可通过 `IWORK_LOG=info,iwork_agent_acp::contract=debug` 对应的后台日志核对 ACP 出站请求的类型与顺序，启动前设置变量。
+
+## 并发、排队、工作区与合入（R-3、T-5、T-7、AC19）
+
+在独立的空测试宿主上运行，需要已登录的 Codex 和足够额度。一个批次占用上限加一项，共 5 或 17 个独立任务。每项实现一段独立的文本处理逻辑，测试脚本用同步点使第一组的工作时段重叠。同步最长 190 或 450 秒，超时不阻止运行功能断言，达到目标并发只能由采样证实。脚本会使用完整权限，勿拿外来仓库或其他用户环境测试。先从 4 开始，确认完成后再跑 16。
+
+```bash
+export N=4
+export LABEL=day
+cd client/tests/packaged
+python3 resources.py "$RUN" "$LABEL" --seconds 1400 &
+python3 load.py "$RUN" "$N"
+```
+
+在界面检查所有任务的交付、差异和独立工作区，确认可合入。下列命令复查专用项目、分支、每项唯一的新增文件和单项测试。逐次核对界面上的标题、版本号和文件名，点击「通过并合入」并检查结果提交的祖先关系。最后在测试库主分支做全量复测。脚本没有产品数据库写权限。只读查询和进程采样存在时差，故保留原始样本与队列证据。
+
+```bash
+touch "$RUN/$LABEL.stop"
+wait
+python3 resources.py "$RUN" "$LABEL" --summary
+python3 land_load.py "$RUN" "$N"
+```
+
+资源采样覆盖测试宿主、后台及可确定的后代。并发数要求有效回合、适配器以及各自直接启动的 Codex 同时存在，登录探测不计。macOS 的独立 WebKit 进程可能不在客户端进程树内，原生进程的 RSS 不能当作窗口总量。
+
+## Linux 原生窗口（O-8、A-4、A-6）
+
+仅限已安装测试包的独立 Linux 测试账号。使用 Python 3 的 pyatspi、Gdk 3 绑定以及 openbox、Xvfb、xterm、xdotool、dbus-run-session，保留系统默认英文文件保存框和默认全局快捷键。测试账号不要运行其他应用。将旧版合成库原件所在目录作为 FIXTURE，RUN 取全新目录。下列程序使用应用的公开无障碍控件，真实按键经过 X11，既不加载 GTK 测试模块也不向网页注入脚本。
+
+```bash
+xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- \
+  python3 linux.py "$RUN" /opt/iwork "$FIXTURE/original" --native --installed
+```
+
+另开终端，等测试副本迁移完成。在同一个目录运行下列命令。保存文件在测试工作目录，截图和回执在 RUN 下。
+
+```bash
+source "$RUN/display"
+python3 linux_native.py "$RUN" >"$RUN/check.jsonl"
+touch "$RUN/stop"
+```
