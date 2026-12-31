@@ -1,232 +1,52 @@
-.iw-composer {
-  width: min(var(--composer-max), calc(100% - 48px));
-  margin: 0 auto 20px;
-}
-.iw-composer__block {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 0 4px;
-  color: var(--tx2);
-  font-size: var(--fs-sm2);
-}
-.iw-composer__block--warning {
-  color: var(--acc);
-}
-.iw-composer__box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 14px 10px 16px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-2xl);
-  background: var(--surf);
-}
-/* 焦点只画在圆角外框上：正文框自己不画（全局 :focus-visible 会给它一层直角的环，审查 2a F-16） */
-.iw-composer__box:focus-within {
-  border-color: var(--bd2);
-}
-.iw-composer__box:has(.iw-composer__input:focus-visible) {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-.iw-composer__input:focus-visible {
-  outline: none;
-}
-.iw-composer__tray {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.iw-composer__tray-chip {
-  max-width: 260px;
-}
-.iw-composer__chip-note {
-  color: var(--warnTx);
-}
-.iw-composer__input {
+.composer {
   width: 100%;
-  min-height: 48px;
-  max-height: 240px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--tx);
-  font: inherit;
-  font-size: var(--fs-body);
-  line-height: 1.6;
-  resize: none;
-  outline: none;
+  max-width: var(--composer-max);
+  margin: 0 auto;
+  padding: 14px 14px 11px;
+  background: var(--surf);
+  border: 1px solid var(--bd2);
+  border-radius: var(--r-2xl);
+  box-shadow: 0 4px 18px color-mix(in srgb,var(--tx) 5%, transparent);
+  transition: border-color .16s, box-shadow .16s;
 }
-.iw-composer__input::placeholder {
-  color: var(--tx3);
-}
-.iw-composer__bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.iw-composer__spacer {
-  flex: 1;
-  min-width: 0;
-}
-/* 药丸防换行（ui-m1 2a 第 12b 条，审查 7/F-1）：一律不换行、默认不被压缩；只有运行时与模型药丸可以收窄，
-   最宽约 240px，超出用省略号收尾（自填的模型 ID 可能很长，只靠 nowrap 会把发送按钮挤出框外），悬停给完整文字 */
+.composer:focus-within {border-color:color-mix(in srgb,var(--brand) 44%,var(--bd));box-shadow:0 4px 24px color-mix(in srgb,var(--tx) 7%,transparent)}
+.composer textarea {width:100%;background:transparent;border:0;outline:none;resize:none;font:inherit;font-size:var(--fs-body);color:var(--tx);padding:3px 5px;min-height:54px;line-height:var(--lh-body);display:block;}
+.composer textarea::placeholder{color:var(--tx3)}
+.composer .files{margin:0 4px 9px}
+.composer-tools {display:flex;align-items:center;gap:8px;margin-top:6px;}
 .iw-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--tx2);
-  font-size: var(--fs-sm2);
   white-space: nowrap;
-  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm2);
+  color: var(--tx2);
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
 }
+.iw-pill:hover {background:var(--sideOn)}
 .iw-pill--model {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 240px;
+  background:var(--surf2);
 }
 .iw-pill__text {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.iw-pill:hover:not(:disabled),
-.iw-pill[aria-expanded="true"] {
-  background: var(--sideOn);
-  color: var(--tx);
-}
-/* 禁用不动 opacity，见 ui/Button.css（提示会跟着变淡，4/F-2） */
-.iw-pill:disabled {
-  color: var(--idle);
-  cursor: not-allowed;
-}
-/* 全开：赭红粗体、底色淡赭红，常驻醒目（2 节第 9 条）。底色 6%：12% 时赭红字只有 4.41 / 4.24:1（浅 / 深），
-   6% 时 4.80 / 4.57（UI 审查 5/F-1 的同类，client/tests/mixed-contrast.test.ts） */
-.iw-pill--full {
-  color: var(--acc);
-  font-weight: 700;
-  background: color-mix(in srgb, var(--acc) 6%, transparent);
-  /* 底色变淡后用描边保住醒目（ui-m1 第 2 节第 9 条，2026-11-12）。手动、自动没有描边 */
-  border: 1px solid var(--acc);
-}
-.iw-pill__override {
-  color: var(--mus);
-}
 .iw-send {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: var(--acc);
-  color: var(--accTx);
-  cursor: pointer;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--priTx);
+  background: var(--pri);
+  border-radius: var(--r-pill);
 }
-.iw-send:disabled {
-  background: color-mix(in srgb, var(--acc) 40%, var(--surf));
-  cursor: not-allowed;
-}
-.iw-send--stop {
-  background: var(--surf2);
-  color: var(--tx);
-  border: 1px solid var(--bd);
-}
-
-/* 菜单内容 */
-.iw-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.iw-choice__check {
-  flex: none;
-  width: 16px;
-  padding-top: 2px;
-}
-.iw-choice__main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.iw-choice__label {
-  font-weight: 600;
-}
-.iw-choice__tip,
-.iw-choice__desc {
-  color: var(--tx3);
-  font-size: var(--fs-sm);
-  font-weight: 400;
-}
-.iw-choice__tag {
-  margin-left: 6px;
-  padding: 0 6px;
-  border: 1px solid var(--acc);
-  border-radius: var(--r-xs);
-  color: var(--acc);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-}
-.iw-segmented {
-  display: flex;
-  gap: 2px;
-  margin: 2px 6px 6px;
-  padding: 3px;
-  border-radius: var(--r-sm);
-  background: var(--surf2);
-}
-.iw-segmented button {
-  flex: 1;
-  height: 28px;
-  border: none;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--tx2);
-  cursor: pointer;
-}
-.iw-segmented button[aria-pressed="true"] {
-  background: var(--surf);
-  color: var(--tx);
-  font-weight: 600;
-  box-shadow: var(--shadow-seg);
-}
-.iw-segmented button:disabled {
-  cursor: not-allowed;
-  color: var(--idle);
-}
-.iw-model-id {
-  display: flex;
-  gap: 6px;
-  padding: 4px 10px 6px;
-}
-.iw-model-id input {
-  flex: 1;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--bd2);
-  border-radius: var(--r-xs);
-  background: var(--surf);
-  color: var(--tx);
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-}
-
-.iw-mode-confirm__body {
-  margin: 0 0 10px;
-}
-.iw-mode-confirm__foot {
-  margin: 0;
-  color: var(--tx3);
-  font-size: var(--fs-sm);
-}
+.iw-send:disabled{background:var(--tag);color:var(--tx3)}
+.iw-send:hover:not(:disabled){background:var(--acc);color:var(--accTx)}
+@media(max-width:1020px){.key-note{display:none}}

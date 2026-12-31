@@ -42,7 +42,7 @@ function token(t: Theme, name: string): Rgb {
 
 /** `color-mix(in srgb, var(--a) N%, var(--b) | transparent)` 在某个主题下的颜色；transparent 时叠在 backdrop 上。 */
 export function mixed(expr: string, t: Theme, backdrop: string): Rgb {
-  const m = /^color-mix\(in srgb, var\(--([\w-]+)\) (\d+(?:\.\d+)?)%, (?:var\(--([\w-]+)\)|transparent)\)$/.exec(expr);
+  const m = /^color-mix\(in srgb,\s*var\(--([\w-]+)\) (\d+(?:\.\d+)?)%,\s*(?:var\(--([\w-]+)\)|transparent)\)$/.exec(expr);
   if (m === null) throw new Error(`认不出的混色写法：${expr}`);
   return mix(token(t, m[1]), Number(m[2]) / 100, token(t, m[3] ?? backdrop));
 }
@@ -58,16 +58,17 @@ interface Checked {
 const CHECKED: Checked[] = [
   { file: "ui/Button.css", selector: ".iw-btn--primary:hover:not(:disabled)", text: "priTx", backdrop: "surf" },
   { file: "ui/Button.css", selector: ".iw-btn--accent:hover:not(:disabled)", text: "accTx", backdrop: "surf" },
-  // 输入框框体是 --surf（Composer.css .iw-composer__box）
-  { file: "composer/Composer.css", selector: ".iw-pill--full", text: "acc", backdrop: "surf" },
-  // 对话页底色是 --bg
-  { file: "pages/pages.css", selector: ".iw-drop", text: "tx2", backdrop: "bg" },
+  { file: "ade/app.css", selector: ".sidebar nav button:hover,.side-projects button:hover", text: "tx2", backdrop: "side" },
 ];
 /** 不要求文字对比度的混色：禁用控件（WCAG 1.4.3 对不可用的控件不作要求）。 */
 const EXEMPT: { file: string; selector: string; why: string }[] = [
   { file: "ui/Button.css", selector: ".iw-btn--primary:disabled", why: "禁用控件" },
   { file: "ui/Button.css", selector: ".iw-btn--accent:disabled", why: "禁用控件" },
-  { file: "composer/Composer.css", selector: ".iw-send:disabled", why: "禁用控件" },
+  { file: "ade/tree.css", selector: ".tree-card.marked", why: "外阴影" },
+  { file: "ade/tree.css", selector: ".drawer-scrim", why: "不含文本的抽屉遮罩" },
+  { file: "ade/mail.css", selector: '.list>button.selected,.list>button[aria-selected="true"]', why: "边框" },
+  { file: "composer/Composer.css", selector: ".composer", why: "外阴影" },
+  { file: "composer/Composer.css", selector: ".composer:focus-within", why: "边框和外阴影" },
 ];
 
 function background(file: string, selector: string): string {

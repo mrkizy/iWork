@@ -1,0 +1,196 @@
+import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
+import { Button, IconButton } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { Markdown } from "../ui/Markdown";
+import { useView } from "./controller";
+import { formatSize, shortcutLabel, taskLabel, time, type FileRef, type Message, type Task } from "./model";
+import "../composer/Composer.css";
+
+export function Title(props:{title:string;detail?:string;children?:JSX.Element}){
+  return <header class="top"><h1>{props.title}</h1><Show when={props.detail}><span class="sub clipped">{props.detail}</span></Show>
+    <span class="space"/>{props.children}</header>;
+}
+export function Field(props:{name:string;hint?:string;children:JSX.Element}){
+  return <label class="iw-field"><span class="iw-field__label">{props.name}</span>{props.children}
+    <Show when={props.hint}><span class="iw-field__hint">{props.hint}</span></Show></label>;
+}
+export function Empty(props:{title:string;children?:JSX.Element}){
+  return <div class="empty"><strong>{props.title}</strong><div>{props.children}</div></div>;
+}
+export function StatusPill(props:{task:Task}){
+  return <span class="status" data-state={props.task.form?"blocked":props.task.status}><i/>{taskLabel(props.task)}</span>;
+}
+export function Rich(props:{text?:string}){
+  const v=useView();
+  return <Show when={props.text}><Markdown class="iw-selectable" onOpenLink={v.openLink} text={props.text!}/></Show>;
+}
+export function Notice(props:{children:JSX.Element;bad?:boolean}){
+  return <div class="notice" classList={{bad:!!props.bad}} role={props.bad?"alert":"status"}><Icon name="alert"/><div>{props.children}</div></div>;
+}
+export function ProviderSelect(props:{value:string;onChange:(value:string)=>void;empty?:string;disabled?:boolean}){
+  const v=useView();
+  return <select class="iw-select" aria-label="厂商" disabled={props.disabled} value={props.value} onChange={e=>props.onChange(e.currentTarget.value)}>
+    <Show when={props.empty}><option value="">{props.empty}</option></Show>
+    <For each={Object.values(v.board.providers)}>{p=><option disabled={!p.available} value={p.id} selected={p.id===props.value}>
+      {p.name}{p.available?"":" · "+p.reason}
+    </option>}</For>
+  </select>;
+}
+export function ModelFields(p:{vendor:string;model:string;setModel:(m:string)=>void;effort:string;setEffort:(e:string)=>void}){
+  const v=useView();
+  const info=()=>v.board.providers[p.vendor];
+  const options=(list:string[]|undefined,value:string)=>[...new Set([...(list??[]),value].filter(Boolean))];
+  return <div class="form-pair">
+    <Field name="模型"><select class="iw-select" value={p.model} onChange={e=>p.setModel(e.currentTarget.value)}>
+      <option value="">跟随厂商</option>
+      <For each={options(info()?.models,p.model)}>{m=><option value={m} selected={m===p.model}>{m}</option>}</For>
+    </select></Field>
+    <Field name="思考强度"><select class="iw-select" value={p.effort} onChange={e=>p.setEffort(e.currentTarget.value)}>
+      <option value="">跟随厂商</option>
+      <For each={options(info()?.efforts,p.effort)}>{m=><option value={m} selected={m===p.effort}>{m}</option>}</For>
+    </select></Field>
+  </div>;
+}
+export function ProjectSelect(p:{value:string;set:(id:string)=>void;empty?:string}){
+  const v=useView();
+  return <select class="iw-select" aria-label="项目" value={p.value} onChange={e=>p.set(e.currentTarget.value)}>
+    <Show when={p.empty}><option value="">{p.empty}</option></Show>
+    <For each={v.projects()}>{proj=><option value={proj.id} disabled={proj.missing} selected={proj.id===p.value}>{proj.name}{proj.missing?" · 找不到路径":""}</option>}</For>
+  </select>;
+}
+
+function ImagePreview(p:{file:FileRef}){
+  const v=useView();
+  const [src]=createResource(()=>p.file,async ref=>{
+    try{
+      const data=await v.io.file(ref);
+      const url=URL.createObjectURL(new Blob([new Uint8Array(data)],{type:ref.mime}));
+      return url;
+    }catch(e){v.message(e);return ""}
+  });
+  createEffect(()=>{
+    const url=src();
+    if(url)onCleanup(()=>URL.revokeObjectURL(url));
+  });
+  const [large,zoom]=createSignal(false);
+  return <Show when={src()}>{url=>
+    <button class="image-viewer" classList={{large:large()}} onClick={()=>zoom(!large())}
+      onKeyDown={e=>{if(e.key==="Escape")zoom(false)}} aria-label={large()?"缩小截图":"查看截图"}>
+      <img src={url()} alt={p.file.name}/>
+    </button>}</Show>;
+}
+export function Files(p:{items?:FileRef[];remove?:(i:number)=>void;preview?:boolean}){
+  const v=useView();
+  async function save(f:FileRef){
+    try{await v.io.call("save","file",{name:f.name,keyword:JSON.stringify(f)})}catch(e){v.message(e)}
+  }
+  return <Show when={p.items?.length}><div class="files"><For each={p.items}>{(f,i)=>
+    <div class="file-group">
+      <Show when={p.preview&&f.mime.startsWith("image/")}><ImagePreview file={f}/></Show>
+      <div class="file"><button title={"另存为 "+f.name} onClick={()=>save(f)}>
+        <Icon name="file"/><span class="clipped">{f.name}</span><span class="sub">{formatSize(f.size)}</span>
+      </button>
+      <Show when={p.remove} fallback={<IconButton icon="arrowDown" label="另存为" onClick={()=>save(f)}/>}>
+        <IconButton icon="close" label="移除附件" onClick={()=>p.remove?.(i())}/>
+      </Show></div>
+    </div>
+  }</For></div></Show>;
+}
+
+export function createAttachments(){
+  const v=useView();
+  const [files,setFiles]=createSignal<FileRef[]>([]);
+  const [pending,setPending]=createSignal(0);
+  const append=(fs:FileRef[])=>setFiles(a=>[...a,...fs]);
+  const remove=(index:number)=>setFiles(fs=>fs.filter((_,i)=>i!==index));
+  async function load(fn:()=>Promise<FileRef[]>){
+    setPending(n=>n+1);
+    try{append(await fn())}catch(e){v.message(e)}finally{setPending(n=>n-1)}
+  }
+  const pick=()=>load(()=>v.io.call<FileRef[]>("pick","files"));
+  function paste(e:ClipboardEvent){
+    const items=Array.from(e.clipboardData?.files??[]);
+    if(!items.length)return;
+    e.preventDefault();
+    void load(()=>Promise.all(items.map(async f=>v.io.upload(new Uint8Array(await f.arrayBuffer())))));
+  }
+  createEffect(()=>{
+    const d=v.dropped();
+    if(d.files?.length){
+      append(d.files);
+      v.drop({});
+    }
+  });
+  return {files,pending,remove,pick,paste,clear:()=>setFiles([])};
+}
+
+export function Composer(p:{placeholder:string;onSend:(text:string,files:FileRef[])=>Promise<boolean>;home?:boolean;disabled?:boolean}){
+  const v=useView();
+  const a=createAttachments();
+  const [text,type]=createSignal("");
+  const [busy,setBusy]=createSignal(false);
+  let input!:HTMLTextAreaElement;
+  function resize(){
+    if(!input)return;
+    input.style.height="auto";
+    input.style.height=Math.min(input.scrollHeight,200)+"px";
+  }
+  const allowed=createMemo(()=>!p.disabled&&!busy()&&!a.pending()&&(!!text().trim()||!p.home&&a.files().length>0));
+  async function send(){
+    if(!allowed())return;
+    setBusy(true);
+    try{
+      if(await p.onSend(text(),a.files())){
+        type("");a.clear();queueMicrotask(resize);
+      }
+    }finally{setBusy(false);queueMicrotask(()=>input.focus())}
+  }
+  onMount(()=>{if(p.home)input.focus();resize()});
+  createEffect(()=>{v.quickInput();if(p.home)queueMicrotask(()=>input?.focus())});
+  return <div class="composer">
+    <Files items={a.files()} remove={a.remove}/>
+    <textarea aria-label={p.home?"说出想法":"插话"} placeholder={p.placeholder} value={text()} rows={p.home?3:2}
+      ref={input} disabled={busy()} onInput={e=>{type(e.currentTarget.value);resize()}} onPaste={a.paste}
+      onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();void send()}}}/>
+    <div class="composer-tools">
+      <Button class="iw-pill" variant="ghost" onClick={a.pick} disabled={!!a.pending()}><Icon name="paperclip"/>{a.pending()?"正在添加":"添加附件"}</Button>
+      <Show when={p.home}><button class="iw-pill iw-pill--model" onClick={()=>v.navigate("settings")} title="更改默认厂商">
+        <span class="iw-pill__text">{v.providerName(v.board.settings.vendor)}</span><Icon name="chevronDown" size={13}/>
+      </button></Show>
+      <span class="space"/><span class="sub key-note">⇧ Enter 换行</span>
+      <button class="iw-send" aria-label="发送" disabled={!allowed()} onClick={send}><Icon name="arrowUp" size={19}/></button>
+    </div>
+  </div>;
+}
+
+export function TimelineRow(p:{m:Message}){
+  const name=()=>({user:"你",system:"iWork",agent:"执行记录",assistant:"执行记录",thought:"思考",tool:"工具",error:"运行错误"} as Record<string,string>)[p.m.role]??p.m.role;
+  return <div class="timeline-row" data-role={p.m.role}>
+    <Show when={p.m.role==="thought"||p.m.role==="tool"} fallback={<>
+      <div class="row"><strong>{name()}</strong><time>{time(p.m.at)}</time></div>
+      <Show when={p.m.role==="agent"||p.m.role==="assistant"} fallback={<p class="prose">{p.m.text}</p>}><Rich text={p.m.text}/></Show>
+    </>}>
+      <details><summary>{name()} · {p.m.text.split("\n",1)[0].slice(0,90)}</summary><pre>{p.m.text}</pre></details>
+    </Show>
+    <Files items={p.m.files} preview/>
+  </div>;
+}
+
+export function Shortcut(){
+  const v=useView();
+  return <Show when={v.board.settings.shortcut}><kbd title="从其他应用唤起输入框">{shortcutLabel(v.board.settings.shortcut)}</kbd></Show>;
+}
+
+export function followBottom(container:()=>HTMLElement,dependency:()=>unknown){
+  let follow=true;
+  onMount(()=>{
+    const el=container();
+    const update=()=>{follow=el.scrollHeight-el.clientHeight-el.scrollTop<72};
+    el.addEventListener("scroll",update);
+    onCleanup(()=>el.removeEventListener("scroll",update));
+  });
+  createEffect(()=>{
+    dependency();
+    untrack(()=>{if(follow)queueMicrotask(()=>{const el=container();if(el)el.scrollTop=el.scrollHeight})});
+  });
+}

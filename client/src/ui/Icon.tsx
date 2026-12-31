@@ -2,6 +2,18 @@
 import type { JSX } from "solid-js";
 
 const PATHS = {
+  home: "M5 5h14a2 2 0 012 2v9a2 2 0 01-2 2h-8l-6 3v-3a2 2 0 01-2-2V7a2 2 0 012-2zM8 10h8m-8 4h4",
+  branch: "M4 10h4v4H4zM16 4h4v4h-4zM16 16h4v4h-4zM8 12h2a2 2 0 002-2V8a2 2 0 012-2h2M10 12a2 2 0 012 2v2a2 2 0 002 2h2",
+  search: "M18 10a7 7 0 11-14 0 7 7 0 0114 0zM16 16l5 5",
+  minus: "M5 12h14",
+  focus: "M3 9V5a2 2 0 012-2h4M15 3h4a2 2 0 012 2v4M21 15v4a2 2 0 01-2 2h-4M9 21H5a2 2 0 01-2-2v-4M9 12a3 3 0 106 0 3 3 0 00-6 0",
+  pin: "M8 3h8l-1 7 3 4H6l3-4-1-7M12 14v7",
+  history: "M3 12a9 9 0 109-9 9 9 0 00-8 5M3 3v5h5m4-1v5l3 2",
+  arrowLeft: "M20 12H4M10 6l-6 6 6 6",
+  refresh: "M4 10a8 8 0 0114-4l2 2M20 3v5h-5M20 14a8 8 0 01-14 4l-2-2M4 21v-5h5",
+  mail: "M3 5h18v14H3zM3 6l9 7 9-7",
+  code: "M8 7l-5 5 5 5m8-10l5 5-5 5M14 4l-4 16",
+  external: "M14 4h6v6m0-6L9 15M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5",
   plus: "M12 5v14M5 12h14",
   chevronRight: "M9 6l6 6-6 6",
   chevronDown: "M6 9l6 6 6-6",

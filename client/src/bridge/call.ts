@@ -1,25 +1,42 @@
-// 网页 → Rust 的唯一出口（T09 方案 2.4 第 7 条）：attach、next_frame、ui_intent 三个命令全经这里发。
-//
-// 不接受调用方传选项，尤其是自定义请求头：Rust 侧靠请求头里有没有 Tauri 自己加的 `Tauri-Callback` 认出
-// 走的是自定义协议还是回退到了 postMessage，网页代码不许伪造或干扰这个判断。
-// `client/src` 里除了这里，别处不许直接调 Tauri 的 invoke（tests/web-boundaries.test.ts 检查）。
-import { invoke } from "@tauri-apps/api/core";
+// WebView 统一出口。原始载荷和通道均经 Tauri 自身的 IPC。
+import { Channel,invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { fromBinary } from "@bufbuild/protobuf";
+import { AdeViewPatchSchema,type AdeViewPatch } from "../gen/iwork/v1/ade_pb";
+import type {FileRef} from "../ade/model";
 
-export type Command = "attach" | "next_frame" | "ui_intent";
-
-/** 发一个命令，载荷与回包都是原始字节。回包在自定义协议路径上是 ArrayBuffer；失败时 reject 一段错误码文字。 */
-export type RawCall = (command: Command, body: Uint8Array) => Promise<unknown>;
-
-export const tauriCall: RawCall = (command, body) => invoke(command, body);
-
-/** Rust 侧命令返回的错误码（client/src-tauri/src/bridge.rs）。 */
-export const ErrorCode = {
-  /** invoke 回退到了 postMessage：不交数据。网页停掉取帧，显示固定诊断页。 */
-  transportFallback: "transport_fallback",
-  /** 代次已过期：有新的 attach。 */
-  staleEpoch: "stale_epoch",
-  /** 同一代里有更新的 next_frame 顶掉了这一次。 */
-  superseded: "superseded",
-  /** 客户端会话已结束。 */
-  closed: "closed",
-} as const;
+type Command = "attach"|"upload"|"ui_intent";
+type Args = Record<string,unknown>;
+function native(command:Command,body:Args|Uint8Array):Promise<unknown>{return invoke(command, body)}
+function bytes(value:unknown){
+  if(value instanceof ArrayBuffer)return new Uint8Array(value);
+  if(value instanceof Uint8Array)return value;
+  if(Array.isArray(value))return new Uint8Array(value as number[]);
+  throw new Error("收到无法解析的本机回包");
+}
+const utf8=new TextDecoder();
+export function json<T>(data:Uint8Array):T{return JSON.parse(utf8.decode(data)) as T;}
+export interface Transport {
+  call<T>(action:string,op:string,args?:Args):Promise<T>;
+  file(ref:FileRef):Promise<Uint8Array>;
+  upload(bytes:Uint8Array):Promise<FileRef>;
+  attach(onFrame:(patch:AdeViewPatch)=>void,onFocus:()=>void,onDrop:(d:{directory?:string;files?:FileRef[]})=>void,error:(e:unknown)=>void):Promise<()=>void>;
+}
+export const transport:Transport={
+  async call(action,op,args={}){return json(bytes(await native("ui_intent",{action,op,args})))},
+  async file(ref){return bytes(await native("ui_intent",{action:"query",op:"file",args:{keyword:JSON.stringify(ref)}}))},
+  async upload(data){return await native("upload",data) as FileRef},
+  async attach(onFrame,onFocus,onDrop,error){
+    const events=new Channel<unknown>();
+    events.onmessage=(data)=>{
+      try{onFrame(fromBinary(AdeViewPatchSchema,bytes(data)))}catch(e){error(e)}
+    };
+    const offs=await Promise.all([
+      listen("focus-idea",onFocus),
+      listen<string>("native-error",e=>error(e.payload)),
+      listen<{directory?:string;files?:FileRef[]}>("dropped",e=>onDrop(e.payload)),
+    ]);
+    await native("attach",{events});
+    return ()=>offs.forEach(off=>off());
+  },
+};
