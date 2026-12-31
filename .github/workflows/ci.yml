@@ -128,7 +128,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev desktop-file-utils dpkg-dev
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
         with:
@@ -142,10 +142,11 @@ jobs:
         run: |
           cd client && pnpm install --frozen-lockfile
           pnpm gen
-      - name: 发布包（Linux：带清单的目录）
+      - name: Linux 发布目录、Debian 包及安装后文件验证
         if: runner.os == 'Linux'
         run: |
           (cd client && pnpm tauri build)
+          python3 scripts/package-linux.py
           scripts/check-no-dev-trust.sh --artifacts \
             target/release/dist/linux/iwork/iwork-client target/release/dist/linux/iwork/iwork-daemon
       - name: 发布包（macOS 形态 A：无证书，带清单）

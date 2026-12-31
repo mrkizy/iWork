@@ -46,7 +46,7 @@ done
 case "$(uname -s)" in
   Darwin) PLATFORM=macos ;;
   Linux) PLATFORM=linux ;;
-  *) die 2 "M1 只装配 macOS 与 Linux 的包" ;;
+  *) die 2 "只装配 macOS 与 Linux 的包" ;;
 esac
 
 # 没有默认值：缺一个就是用法错，不去「默认位置」找（那里可能是上一次的东西，I7）
@@ -149,6 +149,8 @@ install_runtime() {
   mkdir -p "$(dirname "$target")"
   cp -R "$src" "$target"
   no_links_in "$target"
+  # 运行时不包含用户数据。安装目录由管理员持有时，普通用户也要能读取和执行。
+  chmod -R a+rX,go-w "$target"
 }
 if [ "$PLATFORM" = macos ]; then
   PKG="$STAGE/iWork.app"
