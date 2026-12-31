@@ -263,6 +263,14 @@ impl Edit<'_> {
         current.answered_at = Some(self.now);
 
         if letter.kind == Kind::Form {
+            if id != ORCHESTRATOR {
+                let mut fields = format!("厂商提问「{}」的原答复：{}", letter.title, answer.action);
+                if answer.action == "accept" {
+                    fields.push_str(&answer.fields.to_string());
+                }
+                let original = self.message("system", fields, answer.files.clone());
+                self.change(id)?.unconfirmed.push(original);
+            }
             effects.form = Some(if answer.action == "decline" {
                 json!({"action":"decline"})
             } else {
@@ -323,6 +331,11 @@ impl Edit<'_> {
             "对「{}」的答复：{}{} {}",
             letter.title, decision, choice, answer.text
         );
+        if letter.kind == Kind::Resume {
+            text.push_str(
+                "\n先核对原会话、工作区和本任务信件，确认已做过哪些操作，只继续未完成的部分。",
+            );
+        }
         if !effects.spawned.is_empty() {
             text.push_str(&format!(
                 "\n已建立子任务：{}\n{CHILDREN_PENDING}",

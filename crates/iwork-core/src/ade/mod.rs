@@ -2,10 +2,12 @@
 mod create;
 mod form;
 mod letters;
+mod recovery;
 mod schedule;
 mod validation;
 pub use create::*;
 pub use letters::*;
+pub use recovery::turn_input;
 pub use schedule::*;
 pub use validation::*;
 
@@ -121,6 +123,12 @@ impl<'a> Edit<'a> {
             Status::Failed | Status::Cancelling | Status::Cancelled
         ) {
             self.withdraw_pending(id);
+        } else if status == Status::Queued {
+            for letter in self.board.letters.values_mut().filter(|l| {
+                l.task == id && l.kind == Kind::Resume && l.state == LetterState::Pending
+            }) {
+                letter.state = LetterState::Withdrawn;
+            }
         }
         Ok(())
     }

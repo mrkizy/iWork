@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 use std::collections::BTreeSet;
 
 /// 子任务合入须等上级回合释放工作区。显式说明等待条件，避免占住最后一个并发名额。
@@ -163,8 +162,8 @@ impl Edit<'_> {
         if self.task(id)?.status != Status::Active {
             return Err(Fault::conflict("没有正在执行的回合"));
         }
+        self.acknowledge_input(id)?;
         let t = self.change(id)?;
-        t.inflight.clear();
         t.failures = 0;
         t.attempt.clear();
         if !t.pending.is_empty() {
@@ -206,9 +205,14 @@ impl Edit<'_> {
         t.error = message;
         t.attempt.clear();
         t.failures += 1;
+        if !t.session.is_empty() {
+            t.unconfirmed.append(&mut t.inflight);
+        }
         if t.failures > RETRIES {
             self.move_to(id, Action::Fail)?;
             self.wake_parent(id)?;
+        } else if t.inflight.is_empty() && t.pending.is_empty() && t.unconfirmed.is_empty() {
+            self.system(id, "上轮运行出错。请核对原会话、已有进度和本任务的信件，再继续未完成的工作，不要重复执行已完成的动作。")?;
         }
         Ok(())
     }
@@ -260,7 +264,11 @@ impl Edit<'_> {
         for id in ready {
             self.change(&id)?.delivered_to_parent = true;
         }
-        if self.task(&parent)?.status == Status::Blocked {
+        if self.task(&parent)?.status == Status::Blocked
+            && !self.board.letters.values().any(|l| {
+                l.task == parent && l.kind == Kind::Resume && l.state == LetterState::Pending
+            })
+        {
             self.move_to(&parent, Action::Wake)?
         }
         self.system(&parent, format!("子任务结果\n{}", notes.join("\n\n")))
@@ -271,47 +279,9 @@ impl Edit<'_> {
         let t = self.change(id)?;
         t.pending.clear();
         t.inflight.clear();
+        t.unconfirmed.clear();
         t.merging = false;
         t.form.clear();
         self.wake_parent(id)
-    }
-
-    /// 恢复不重新发出效果未明的输入，也不把已处理的信改回待答复。
-    pub fn recover(&mut self) -> Result<()> {
-        for id in self.board.tasks.keys().cloned().collect::<Vec<_>>() {
-            let t = self.task(&id)?;
-            if t.status == Status::Active {
-                self.close_form(&id)?;
-                let current = self.change(&id)?;
-
-                current.inflight.clear();
-                self.resume_letter(
-                    &id,
-                    "后台意外退出。工作区和已保存的执行记录仍在，继续时会先核对已有进度。",
-                )?;
-            }
-        }
-        self.close_form(ORCHESTRATOR)?;
-        if !self.board.reception.current.is_empty() {
-            let id = std::mem::take(&mut self.board.reception.current);
-            if let Some(idea) = self.board.ideas.get_mut(&id) {
-                idea.done = true;
-                if idea.task.is_empty() && idea.candidates.is_empty() {
-                    idea.error = "上次分派中断，请检查任务树后重试。".into()
-                }
-            }
-        }
-        Ok(())
-    }
-    pub fn resume_letter(&mut self, id: &str, text: &str) -> Result<()> {
-        self.insert_letter(
-            id,
-            Kind::Resume,
-            "继续上次中断的任务？".into(),
-            json!({"text":text}),
-            vec![],
-            "resume",
-        );
-        self.move_to(id, Action::WaitReply)
     }
 }

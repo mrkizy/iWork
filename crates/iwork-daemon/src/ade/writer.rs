@@ -238,11 +238,26 @@ impl Writer {
                     .is_none_or(|r| r.attempt != attempt || r.cancel.is_cancelled())
                 {
                     let _ = reply.send(Err(Fault::conflict("会话已结束")));
-                } else if let Signal::Question(form) = signal {
-                    self.question(&task, form, reply)?;
                 } else {
-                    let result = self.signal(&task, &attempt, signal);
-                    let _ = reply.send(result);
+                    if matches!(
+                        signal,
+                        Signal::Text(_)
+                            | Signal::Thought(_)
+                            | Signal::Tool(_)
+                            | Signal::Question(_)
+                            | Signal::Invoke { .. }
+                            | Signal::Usage(_)
+                    ) && self.board.tasks.get(&task).is_some_and(|t| {
+                        t.form.is_empty() && (!t.inflight.is_empty() || !t.unconfirmed.is_empty())
+                    }) {
+                        self.change(|e| e.acknowledge_input(&task))?;
+                    }
+                    if let Signal::Question(form) = signal {
+                        self.question(&task, form, reply)?;
+                    } else {
+                        let result = self.signal(&task, &attempt, signal);
+                        let _ = reply.send(result);
+                    }
                 }
             }
             Event::Finished {

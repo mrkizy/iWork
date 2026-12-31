@@ -133,6 +133,9 @@ pub struct Task {
     pub usage: Usage,
     pub pending: Vec<Message>,
     pub inflight: Vec<Message>,
+    /// 上次尝试中送达结果未确定的内容，只在恢复时作为历史资料核对。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unconfirmed: Vec<Message>,
     pub delivery: Id,
     pub delivered_to_parent: bool,
     pub files: Vec<FileRef>,

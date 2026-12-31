@@ -382,3 +382,172 @@ fn r6_orchestrator_questions_are_bound_and_recovered_without_inventing_tasks() {
     assert_eq!(e.board.letters[&id].state, LetterState::Answered);
     assert!(e.board.tasks.is_empty());
 }
+
+#[test]
+fn i3_child_return_cannot_answer_a_restart_letter_or_duplicate_a_wake() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 4, next);
+    let root = active(&mut e);
+    let child = spawn(&mut e, &root);
+    e.start(&child).unwrap();
+    deliver(&mut e, &child);
+    e.recover().unwrap();
+    let resume = e
+        .board
+        .letters
+        .values()
+        .find(|l| l.kind == Kind::Resume)
+        .unwrap()
+        .id
+        .clone();
+    e.passed(&child, Evidence::default()).unwrap();
+    assert_eq!(e.task(&root).unwrap().status, Status::Blocked);
+    assert!(next_work(e.board, &BTreeSet::new()).is_none());
+    assert_eq!(e.board.letters[&resume].state, LetterState::Pending);
+    let m = e.message("user", "继续上次任务", vec![]);
+    e.interject(&root, m).unwrap();
+    assert_eq!(e.board.letters[&resume].state, LetterState::Withdrawn);
+    assert!(e.reply(&resume, answer("abandon")).is_err());
+    assert_eq!(
+        next_work(e.board, &BTreeSet::new()),
+        Some(Work::Run(root.clone()))
+    );
+    e.start(&root).unwrap();
+    assert_eq!(
+        input_text(&e.task(&root).unwrap().inflight)
+            .matches("子任务结果")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn i5_retry_does_not_execute_the_same_reply_as_another_new_input() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 4, next);
+    let root = active(&mut e);
+    let key = e.send(&root, confirm(), vec![]).unwrap();
+    e.end_turn(&root).unwrap();
+    e.reply(
+        &key,
+        Answer {
+            text: "核对 CODE-081".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    e.start(&root).unwrap();
+    e.change(&root).unwrap().session = "live".into();
+    let sent = e.task(&root).unwrap().inflight[0].id.clone();
+    e.run_error(&root, "连接丢失".into()).unwrap();
+    e.start(&root).unwrap();
+    assert!(e.task(&root).unwrap().inflight.iter().all(|m| m.id != sent));
+    assert_eq!(e.board.letters[&key].state, LetterState::Answered);
+    assert!(e.reply(&key, answer("yes")).is_err());
+}
+
+#[test]
+fn i3_i5_restart_distinguishes_received_inputs_from_delivery_without_evidence() {
+    for observed in [false, true] {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 4, next);
+        let id = active(&mut e);
+        let key = e.send(&id, confirm(), vec![]).unwrap();
+        e.end_turn(&id).unwrap();
+        let file = FileRef {
+            id: "file".into(),
+            name: "source.txt".into(),
+            ..Default::default()
+        };
+        e.reply(
+            &key,
+            Answer {
+                text: "resolve-791".into(),
+                files: vec![file.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        e.start(&id).unwrap();
+        let sent = e.task(&id).unwrap().inflight[0].clone();
+        e.change(&id).unwrap().session = "established".into();
+        if observed {
+            e.acknowledge_input(&id).unwrap();
+        }
+        let new = e.message("user", "插话一", vec![]);
+        e.interject(&id, new).unwrap();
+        e.recover().unwrap();
+        let restart = e
+            .board
+            .letters
+            .values()
+            .find(|l| l.kind == Kind::Resume)
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(e.board.letters[&key].state, LetterState::Answered);
+        assert_eq!(e.task(&id).unwrap().pending.len(), 1);
+        e.recover().unwrap();
+        e.reply(&restart, answer("continue")).unwrap();
+        e.start(&id).unwrap();
+        let t = e.task(&id).unwrap();
+        assert!(!t.inflight.iter().any(|m| m.id == sent.id));
+        let prompt = turn_input(t);
+        assert_eq!(
+            prompt.matches("resolve-791").count(),
+            usize::from(!observed)
+        );
+        assert_eq!(prompt.matches("插话一").count(), 1);
+        assert!(prompt.contains("先核对"));
+        if !observed {
+            assert_eq!(t.unconfirmed, vec![sent]);
+            assert_eq!(t.unconfirmed[0].files, vec![file]);
+        }
+        e.acknowledge_input(&id).unwrap();
+        e.recover().unwrap();
+        assert!(e.task(&id).unwrap().unconfirmed.is_empty());
+    }
+}
+
+#[test]
+fn r4_r6_recover_a_form_answer_waiting_for_a_slot_once() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 4, next);
+    let id = active(&mut e);
+    e.acknowledge_input(&id).unwrap();
+    let key = e.insert_letter(
+        &id,
+        Kind::Form,
+        "发布区域".into(),
+        json!({"requestedSchema":{"type":"object","properties":{"region":{"type":"string"}}}}),
+        vec![],
+        "runtime",
+    );
+    *e.form(&id).unwrap() = key.clone();
+    e.reply(
+        &key,
+        Answer {
+            action: "accept".into(),
+            fields: json!({"region":"西南"}),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    e.recover().unwrap();
+    assert!(e.task(&id).unwrap().form.is_empty());
+    assert_eq!(e.board.letters[&key].state, LetterState::Answered);
+    let restart = e
+        .board
+        .letters
+        .values()
+        .find(|l| l.kind == Kind::Resume)
+        .unwrap()
+        .id
+        .clone();
+    e.reply(&restart, answer("continue")).unwrap();
+    e.start(&id).unwrap();
+    let prompt = turn_input(e.task(&id).unwrap());
+    assert_eq!(prompt.matches("西南").count(), 1);
+    e.end_turn(&id).unwrap();
+    assert!(e.task(&id).unwrap().unconfirmed.is_empty());
+}

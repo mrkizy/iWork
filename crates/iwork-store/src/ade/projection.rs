@@ -125,22 +125,22 @@ pub(super) fn outbox(tx: &Transaction<'_>, c: &Commit<'_>) -> Db<()> {
                 .iter()
                 .filter(|m| !t.inflight.iter().any(|next| next.id == m.id))
             {
-                let state = if t.status == Status::Blocked
-                    && t.wait == Some(Wait::Reply)
-                    && !old.attempt.is_empty()
-                    && t.session.is_empty()
-                {
-                    "unknown"
-                } else {
-                    "accepted_by_runtime"
-                };
+                if t.unconfirmed.iter().any(|m| m.id == msg.id) {
+                    // 崩溃或连接中断，没有新证据。保留 dispatched / unknown。
+                    continue;
+                }
                 tx.execute(
-                    "UPDATE ade_outbox SET delivery=?1,updated_at=?2 WHERE id=?3",
-                    params![state, c.at, msg.id],
+                    "UPDATE ade_outbox SET delivery='accepted_by_runtime',consumption='evidenced_consumed',updated_at=?1 WHERE id=?2",
+                    params![c.at, msg.id],
                 )?;
             }
         }
-        for (list, state) in [(&t.pending, "queued"), (&t.inflight, "dispatched")] {
+        let sent = if t.status == Status::Failed {
+            "failed"
+        } else {
+            "dispatched"
+        };
+        for (list, state) in [(&t.pending, "queued"), (&t.inflight, sent)] {
             for m in list {
                 tx.execute("INSERT INTO ade_outbox(id,task,data,delivery,consumption,updated_at) VALUES(?1,?2,?3,?4,'unknown',?5)
                     ON CONFLICT(id) DO UPDATE SET delivery=excluded.delivery,updated_at=excluded.updated_at",

@@ -250,3 +250,78 @@ fn a4_history_cursor_is_exclusive_ordered_and_scoped_to_one_task() {
     assert!(db.history("t", u64::MAX, 3).is_err());
     assert!(db.history("t", 0, 0).unwrap().is_empty());
 }
+
+#[test]
+fn i5_outbox_never_equates_an_existing_session_with_a_delivery_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    let mut store = TaskStore::open(&dir, 5, "a").unwrap();
+    let mut before = store.load().unwrap();
+    let mut b = before.clone();
+    let task = Task {
+        id: "t".into(),
+        session: "existing".into(),
+        status: Status::Active,
+        attempt: "round".into(),
+        inflight: vec![Message {
+            id: "m".into(),
+            text: "第一条".into(),
+            ..Default::default()
+        }],
+        pending: vec![Message {
+            id: "next".into(),
+            text: "稍后的答复".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    b.tasks.insert("t".into(), task);
+    let mut save = |key: &str, after: &Board| {
+        store
+            .commit(Commit {
+                key,
+                actor: "system",
+                at: 5,
+                previous: &before,
+                current: after,
+                answer: &json!({}),
+                records: &[],
+            })
+            .unwrap();
+        before.clone_from(after);
+    };
+    save("sent", &b);
+    let db = Connection::open(dir.db_path()).unwrap();
+    let states = |id: &str| -> String {
+        db.query_row(
+            "SELECT delivery || '/' || consumption FROM ade_outbox WHERE id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(states("m"), "dispatched/unknown");
+    assert_eq!(states("next"), "queued/unknown");
+    let t = b.tasks.get_mut("t").unwrap();
+    t.status = Status::Blocked;
+    t.wait = Some(Wait::Reply);
+    t.unconfirmed.append(&mut t.inflight);
+    t.attempt.clear();
+    save("interrupted", &b);
+    assert_eq!(states("m"), "dispatched/unknown");
+    let t = b.tasks.get_mut("t").unwrap();
+    t.status = Status::Active;
+    t.wait = None;
+    t.attempt = "second".into();
+    t.inflight.append(&mut t.pending);
+    save("resume", &b);
+    let t = b.tasks.get_mut("t").unwrap();
+    t.unconfirmed.clear();
+    t.inflight.clear();
+    save("observed", &b);
+    assert_eq!(states("m"), "dispatched/unknown");
+    assert_eq!(states("next"), "accepted_by_runtime/evidenced_consumed");
+    drop(store);
+    let reopened = TaskStore::open(&dir, 7, "a").unwrap();
+    assert_eq!(reopened.load().unwrap(), b);
+}

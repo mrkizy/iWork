@@ -239,7 +239,7 @@ impl Writer {
             return Ok(());
         };
         let t = &self.board.tasks[task];
-        let mut input = input_text(&t.inflight);
+        let mut input = turn_input(t);
         if t.migrated && t.session.is_empty() {
             let mut prior = String::new();
             for (_, record) in self.db.history(&t.id, 0, 20)? {
@@ -271,7 +271,10 @@ impl Writer {
         if let Err(e) = attachments(
             &mut req,
             &self.addr.files,
-            t.inflight.iter().flat_map(|m| m.files.iter().cloned()),
+            t.unconfirmed
+                .iter()
+                .chain(&t.inflight)
+                .flat_map(|m| m.files.iter().cloned()),
         ) {
             return self.finish(task, Err(e));
         }
