@@ -225,6 +225,12 @@ impl ConnectionBudget {
             return false;
         };
         let room = self.live_limit().saturating_sub(self.used());
+        // 拼接只能省下新帧的头。连新增正文都放不下时，不复制队尾大块文本。
+        if let Transient::AdeDelta(next) = new_ev
+            && next.text.len() > room
+        {
+            return false;
+        }
         for (o, len) in self.queue.iter_mut().rev() {
             let Outbound::Transient {
                 ids: prev_ids,
