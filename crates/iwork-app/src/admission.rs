@@ -33,6 +33,7 @@ pub const DELETING_ALLOWED: &[(&str, CleanupKind)] = &[
 /// 命令在 proto `Command` oneof 里的字段名。
 pub fn command_name(command: &Kind) -> &'static str {
     match command {
+        Kind::Ade(_) => "ade",
         Kind::SendMessage(_) => "send_message",
         Kind::CancelTurn(_) => "cancel_turn",
         Kind::CancelAll(_) => "cancel_all",

@@ -57,6 +57,10 @@ fn scope_entry(scope: &Scope) -> Option<ScopeEntry> {
     use StreamKind as K;
     let all = |k| StreamKey::all(stream_kind_name(k));
     let entry = match scope {
+        Scope::Ade(_) => ScopeEntry {
+            streams: vec![StreamKey::all("ade")],
+            snapshot: vec![Q::Ade(pb::AdeQuery::default())],
+        },
         Scope::Sidebar(_) => ScopeEntry {
             streams: vec![all(K::Project), all(K::Conversation), all(K::Assistant)],
             snapshot: vec![

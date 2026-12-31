@@ -1,0 +1,203 @@
+use iwork_domain::ade::*;
+use iwork_ports::ade::{Commit, Journal};
+use iwork_proto::pb::{self, domain_event::Event};
+use iwork_store::ade::{Files, TaskStore};
+use iwork_store::data_dir::DataDir;
+use prost::Message as _;
+use rusqlite::{Connection, params};
+use serde_json::json;
+
+fn baseline(dir: &DataDir) {
+    dir.ensure_layout().unwrap();
+    let db = Connection::open(dir.db_path()).unwrap();
+    db.execute_batch(include_str!("../src/migrations/0001_initial.sql"))
+        .unwrap();
+    db.execute_batch("INSERT INTO meta VALUES('schema_version','2'),('protocol_major','1'),('created_at','1');
+        INSERT INTO events VALUES(1,'system',NULL,'legacy',X'0011','legacy','user',1);
+        INSERT INTO projects VALUES('p','/tmp/example','Demo',1,2,'ok','manual',X'',1);
+        INSERT INTO assistants VALUES('a','old',1,1,X'',1);
+        INSERT INTO turns VALUES('t','c','waiting_approval',1,NULL,NULL,X'',1);
+        INSERT INTO approvals VALUES('a','t','c','pending',NULL,NULL,'not_reviewed',1,1,1,NULL,X'',1);
+        INSERT INTO user_actions VALUES('old','t','c','pending',1,X'',1);
+        INSERT INTO agents_md_drafts VALUES('draft','p','sha','artifacts',3,1,NULL,1);").unwrap();
+    for (id, kind) in [
+        ("c", "project"),
+        ("done", "project"),
+        ("dm", "assistant_dm"),
+    ] {
+        let snapshot = pb::DomainEvent {
+            event: Some(Event::ConversationCreated(pb::ConversationCreated {
+                conversation: Some(pb::Conversation {
+                    id: id.into(),
+                    title: "对话标题".into(),
+                    ..Default::default()
+                }),
+            })),
+        }
+        .encode_to_vec();
+        db.execute(
+            "INSERT INTO conversations VALUES(?1,?2,'p',NULL,NULL,'active',0,0,NULL,5,?3,1)",
+            params![id, kind, snapshot],
+        )
+        .unwrap();
+        let m = pb::Message {
+            body: Some(pb::MessageBody {
+                content: Some(pb::message_body::Content::InlineText(" 用户\n原话 ".into())),
+            }),
+            ..Default::default()
+        };
+        let encoded = pb::DomainEvent {
+            event: Some(Event::MessageAppended(pb::MessageAppended {
+                message: Some(m),
+            })),
+        }
+        .encode_to_vec();
+        db.execute(
+            "INSERT INTO messages VALUES(?1,?1,'user','sent',NULL,1,4,?2,1)",
+            params![id, encoded],
+        )
+        .unwrap();
+    }
+    db.execute_batch(include_str!("../src/migrations/0002_turn_runs.sql"))
+        .unwrap();
+}
+
+#[test]
+fn migration_keeps_events_preserves_private_history_and_has_a_usable_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    baseline(&dir);
+    let store = TaskStore::open(&dir, 50, "a").unwrap();
+    let b = store.load().unwrap();
+    let head = store.head().unwrap();
+    assert_eq!(b.tasks.len(), 2);
+    assert_eq!(b.tasks["c"].original, " 用户\n原话 ");
+    assert_eq!(b.tasks["c"].goal, b.tasks["c"].original);
+    assert!(b.tasks["c"].workspace.path.is_empty());
+    assert_eq!(b.tasks["c"].status, Status::Blocked);
+    assert_eq!(b.tasks["done"].status, Status::Completed);
+    assert_eq!(b.archives.len(), 1);
+    assert_eq!(store.history("dm", 0, 20).unwrap().len(), 1);
+    assert_eq!(b.letters.len(), 1);
+    drop(store);
+    let again = TaskStore::open(&dir, 60, "b").unwrap();
+    assert_eq!(again.load().unwrap(), b);
+    assert_eq!(again.head().unwrap(), head);
+    let backups: Vec<_> = std::fs::read_dir(dir.backups()).unwrap().collect();
+    assert_eq!(backups.len(), 1);
+    let backup = Connection::open(backups.into_iter().next().unwrap().unwrap().path()).unwrap();
+    let db = Connection::open(dir.db_path()).unwrap();
+    let scalar =
+        |d: &Connection, sql: &str| d.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(scalar(&backup, "SELECT state FROM approvals"), "pending");
+    assert_eq!(scalar(&db, "SELECT state FROM approvals"), "voided");
+    assert_eq!(scalar(&db, "SELECT state_kind FROM user_actions"), "voided");
+    assert_eq!(
+        scalar(&db, "SELECT decision FROM agents_md_drafts"),
+        "discard"
+    );
+    assert_eq!(
+        scalar(&db, "SELECT hex(payload) FROM events WHERE seq=1"),
+        "0011"
+    );
+}
+
+#[test]
+fn failed_migration_rolls_back_the_whole_import() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    baseline(&dir);
+    let db = Connection::open(dir.db_path()).unwrap();
+    db.execute("UPDATE conversations SET snapshot=X'FF' WHERE id='dm'", [])
+        .unwrap();
+    assert!(TaskStore::open(&dir, 50, "a").is_err());
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT state FROM approvals", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "pending"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name='ade_projection'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn i5_failed_write_is_atomic_and_duplicate_returns_same_receipt_after_reboot() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    let mut store = TaskStore::open(&dir, 5, "a").unwrap();
+    let prior = store.load().unwrap();
+    let mut after = prior.clone();
+    let msg = Message {
+        id: "message".into(),
+        role: "system".into(),
+        text: "reply".into(),
+        ..Default::default()
+    };
+    after.tasks.insert(
+        "t".into(),
+        Task {
+            id: "t".into(),
+            pending: vec![msg.clone()],
+            ..Default::default()
+        },
+    );
+    let records = [Record {
+        task: "t".into(),
+        message: msg,
+    }];
+    let answer = json!({"id":"t"});
+    let commit = || Commit {
+        key: "command",
+        actor: "user",
+        at: 6,
+        previous: &prior,
+        current: &after,
+        answer: &answer,
+        records: &records,
+    };
+    let db = Connection::open(dir.db_path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON ade_outbox BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+    let start = store.head().unwrap();
+    assert!(store.commit(commit()).is_err());
+    assert_eq!(store.head().unwrap(), start);
+    assert_eq!(store.load().unwrap(), prior);
+    assert!(store.receipt("command").unwrap().is_none());
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let first = store.commit(commit()).unwrap();
+    assert_eq!(first.last, start + 2);
+    drop(store);
+    let mut again = TaskStore::open(&dir, 7, "a").unwrap();
+    let duplicate = again.commit(commit()).unwrap();
+    assert!(duplicate.replayed);
+    assert_eq!(duplicate.answer, answer);
+    assert_eq!(again.load().unwrap(), after);
+    assert_eq!(again.head().unwrap(), first.last);
+    assert_eq!(again.replay(start, first.last, 5).unwrap().len(), 2);
+    assert_eq!(again.history("t", 0, 5).unwrap().len(), 1);
+    assert_eq!(again.search("REPLY").unwrap(), vec!["t"]);
+}
+
+#[test]
+fn a2_file_limit_is_inclusive_and_corruption_is_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let files = Files(root.path().into());
+    let data = vec![65; MAX_ATTACHMENT as usize + 1];
+    assert!(files.put("over", &data).is_err());
+    let f = files.put("at-limit", &data[1..]).unwrap();
+    assert_eq!(files.read(&f).unwrap(), &data[1..]);
+    std::fs::write(files.path(&f.sha256).unwrap(), b"corrupt").unwrap();
+    assert!(files.read(&f).is_err());
+    assert!(files.path("../escape").is_err());
+}

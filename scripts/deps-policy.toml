@@ -64,8 +64,8 @@ direct = ["tracing", "tracing-subscriber", "serde_json", "libc"]
 
 [crates.iwork-store]
 # iwork-log：数据目录的根与日志子目录在那里算（ADR-0013）
-internal = ["iwork-ports", "iwork-domain", "iwork-log"]
-direct = ["rusqlite", "sha2", "thiserror", "tracing"]
+internal = ["iwork-ports", "iwork-domain", "iwork-log", "iwork-proto"]
+direct = ["rusqlite", "sha2", "thiserror", "tracing","tempfile","serde","serde_json","prost","prost-types"]
 direct_dev = ["pollster", "proptest", "prost", "prost-reflect", "rusqlite", "tempfile", "tracing-subscriber"]
 transitive_exempt = ["rusqlite"]
 

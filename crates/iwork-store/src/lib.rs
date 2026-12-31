@@ -15,6 +15,7 @@
 //! - 加一张表：一个新迁移文件 + `migrate.rs` 的 `MIGRATIONS` 一行 + `tables.rs` 登记一行。
 //! - 加一个落列的枚举：`sql.rs` 的 `column_text!` 一张表。
 
+pub mod ade;
 mod artifacts;
 pub mod data_dir;
 mod host_queries;

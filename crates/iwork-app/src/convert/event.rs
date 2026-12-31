@@ -547,6 +547,13 @@ fn approval_decided_from_proto(e: &pb::ApprovalDecided) -> R<ev::ApprovalDecided
 pub fn event_from_proto(event: pb::DomainEvent) -> R<DomainEvent> {
     let e = required("DomainEvent", "event", event.event)?;
     Ok(match e {
+        P::AdeChanged(_) => {
+            return Err(ConvertError::InvalidValue {
+                kind: "DomainEvent",
+                field: "ade_changed",
+                reason: "ADE 事件由任务投影器处理".into(),
+            });
+        }
         P::ProjectAdded(e) => ev::ProjectAdded {
             project: project_from_proto(required("ProjectAdded", "project", e.project.as_ref())?)?,
         }
