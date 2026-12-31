@@ -58,6 +58,19 @@ pub fn transition(status: Status, action: Action) -> Option<(Status, Option<Wait
     Some((state, None))
 }
 
+impl Task {
+    pub fn has_branch(&self) -> bool {
+        self.write_code || !self.workspace.collection.is_empty()
+    }
+    pub fn branch_dir(&self) -> &str {
+        if self.workspace.collection.is_empty() {
+            &self.workspace.path
+        } else {
+            &self.workspace.collection
+        }
+    }
+}
+
 impl Status {
     pub fn ended(self) -> bool {
         matches!(self, Self::Failed | Self::Cancelled | Self::Completed)
@@ -66,6 +79,9 @@ impl Status {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
+    /// 只做分析的任务保持原工作目录，按需另设收取代码的目录。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub collection: String,
     pub path: String,
     pub branch: String,
     pub base: String,

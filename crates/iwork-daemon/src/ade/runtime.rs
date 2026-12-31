@@ -202,14 +202,17 @@ impl Writer {
     }
 
     pub(super) fn launch(&mut self, task: &str) -> Result<()> {
-        let t = &self.board.tasks[task];
-        let repo = Path::new(&self.board.projects[&t.project].path);
-        let parent = self.board.tasks.get(&t.parent);
-        let workspace = ensure_provider(&self.board, &t.vendor)
-            .and_then(|_| self.spaces.prepare(repo, t, parent));
+        let spaces = self.spaces.clone();
         let attempt = id();
         let started = self.transact(&attempt, "system", |e| {
             let run = e.start(task)?;
+            let workspace = ensure_provider(e.board, &e.task(task)?.vendor).and_then(|_| {
+                Application {
+                    edit: e,
+                    spaces: &spaces,
+                }
+                .prepare_workspace(task)
+            });
             match workspace {
                 Err(f) => {
                     e.run_error(task, f.message)?;

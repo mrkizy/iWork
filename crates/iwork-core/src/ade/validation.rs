@@ -93,7 +93,7 @@ impl Edit<'_> {
         } else {
             self.finish_delivery(id, "integrated")?;
             let t = self.change(id)?;
-            t.workspace.merged = t.write_code;
+            t.workspace.merged = t.has_branch();
             self.move_to(id, Action::Complete)?;
             self.wake_parent(id)?;
         }

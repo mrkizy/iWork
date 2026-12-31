@@ -154,3 +154,58 @@ fn t9_non_current_target_updates_without_switching_user_branch() {
         "uncommitted"
     );
 }
+
+#[test]
+fn t5_t7_non_code_parent_keeps_its_session_dir_and_collects_changes() {
+    let (_tmp, repo, spaces) = setup();
+    let mut parent = Task {
+        id: "plan".into(),
+        project: "p".into(),
+        ..Default::default()
+    };
+    parent.workspace = spaces.prepare(&repo, &parent, None).unwrap();
+    let session = parent.workspace.path.clone();
+    assert!(Path::new(&session).ends_with("tasks/plan"));
+    assert!(parent.workspace.branch.is_empty());
+    let child = Task {
+        id: "first".into(),
+        project: "p".into(),
+        parent: parent.id.clone(),
+        write_code: true,
+        ..Default::default()
+    };
+    assert!(
+        spaces.prepare(&repo, &child, Some(&parent)).is_err(),
+        "不可绕过上级从用户分支开工"
+    );
+
+    parent.workspace = spaces.collect(&repo, &parent, None).unwrap();
+    assert_eq!(parent.workspace.path, session);
+    assert_eq!(parent.workspace.branch, "iwork/plan");
+    assert!(!Path::new(&session).join(".git").exists());
+    let first = task(&repo, &spaces, "first", Some(&parent));
+    write(&first, "updated by child");
+    spaces.checkpoint(&first).unwrap();
+    spaces.integrate(&parent, &first).unwrap();
+    let next = task(&repo, &spaces, "next", Some(&parent));
+    assert_eq!(
+        fs::read_to_string(Path::new(&next.workspace.path).join("feature")).unwrap(),
+        "updated by child"
+    );
+    assert_eq!(fs::read_to_string(repo.join("feature")).unwrap(), "base");
+    assert!(spaces.changes(&parent).unwrap().0.contains("feature"));
+    assert_eq!(
+        parent.workspace.path,
+        spaces.prepare(&repo, &parent, None).unwrap().path
+    );
+    let target = spaces.sync_target(&repo, &parent).unwrap();
+    spaces.land(&repo, &parent, &target).unwrap();
+    parent.workspace.merged = true;
+    spaces.clean(&repo, &parent, true).unwrap();
+    assert!(Path::new(&session).is_dir());
+    assert!(!Path::new(&parent.workspace.collection).exists());
+    assert_eq!(
+        fs::read_to_string(repo.join("feature")).unwrap(),
+        "updated by child"
+    );
+}

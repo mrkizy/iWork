@@ -101,7 +101,8 @@ function Meta(p:{task:Task}){
       <dt>创建时间</dt><dd>{time(t().created)}</dd>
       <Show when={t().ended}><dt>结束时间</dt><dd>{time(t().ended!)}</dd></Show>
       <dt>工作目录</dt><dd class="mono">{t().workspace.path||"尚未创建"}</dd>
-      <Show when={t().write_code}>
+      <Show when={t().workspace.collection}><dt>接收代码的目录</dt><dd class="mono">{t().workspace.collection}</dd></Show>
+      <Show when={t().write_code||t().workspace.collection}>
         <dt>任务分支</dt><dd class="mono">{t().workspace.branch||"—"}</dd>
         <dt>目标分支</dt><dd class="mono">{t().workspace.target||"—"}{t().workspace.merged?" · 已合入":""}</dd>
         <dt>起点提交</dt><dd class="mono">{t().workspace.base||"—"}</dd>
@@ -161,7 +162,7 @@ export function Detail(p:{id:string;create:(seed:TaskSeed)=>void}){
             <Button onClick={()=>open("model")}>更换模型</Button>
             <Show when={!finished()}><Button onClick={cancel}>取消任务</Button></Show>
           </Show>
-          <Show when={t().status==="completed"&&t().write_code&&!!t().delivery&&!t().workspace.merged&&!t().merging}>
+          <Show when={t().status==="completed"&&(t().write_code||!!t().workspace.collection)&&!!t().delivery&&!t().workspace.merged&&!t().merging}>
             <Button variant="primary" onClick={()=>open("merge")}>合入目标分支</Button>
           </Show>
           <Button variant="ghost" onClick={()=>saveHistory(v,p.id)}>导出</Button>

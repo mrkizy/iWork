@@ -55,6 +55,7 @@ pub trait AgentPort: Send + Sync + 'static {
 pub trait Workspaces: Send + Sync + 'static {
     fn capture(&self, repo: &Path) -> Result<Workspace>;
     fn prepare(&self, repo: &Path, task: &Task, parent: Option<&Task>) -> Result<Workspace>;
+    fn collect(&self, repo: &Path, task: &Task, parent: Option<&Task>) -> Result<Workspace>;
     fn checkpoint(&self, task: &Task) -> Result<String>;
     fn changes(&self, task: &Task) -> Result<(String, Vec<u8>)>;
     fn integrate(&self, parent: &Task, child: &Task) -> Result<()>;

@@ -132,9 +132,9 @@ async fn validate(
     })
     .await
     .map_err(error)??;
-    report.evidence.checks = if t.write_code {
+    report.evidence.checks = if t.has_branch() {
         commands(
-            Path::new(&t.workspace.path),
+            Path::new(t.branch_dir()),
             &project.checks,
             &stop,
             Duration::from_secs(CHECK_SECONDS),
@@ -199,7 +199,7 @@ impl Writer {
         let result = result.and_then(|report| {
             if landing {
                 self.spaces.land(&repo, t, &report.expected)?;
-            } else if !independent(&self.board, t) && t.write_code && t.pending.is_empty() {
+            } else if !independent(&self.board, t) && t.has_branch() && t.pending.is_empty() {
                 let parent = &self.board.tasks[&t.parent];
                 if parent.status == Status::Cancelling || parent.status.ended() {
                     return Err(Fault::conflict("上级任务已停止，保留分支"));

@@ -33,6 +33,43 @@ fn take(arg: &mut Value, key: &str) -> Value {
 }
 
 impl<W: Workspaces> Application<'_, '_, W> {
+    /// 为代码任务逐层准备同项目父分支，在这里才确定子任务的起点。
+    pub fn prepare_workspace(&mut self, id: &str) -> Result<Workspace> {
+        let t = self.edit.task(id)?.clone();
+        if t.write_code {
+            self.prepare_ancestors(&t)?;
+        }
+        let parent = self.edit.board.tasks.get(&t.parent);
+        let project = &self.edit.board.projects[&t.project];
+        self.spaces.prepare(Path::new(&project.path), &t, parent)
+    }
+
+    fn prepare_ancestors(&mut self, task: &Task) -> Result<()> {
+        let Some(parent) = self
+            .edit
+            .board
+            .tasks
+            .get(&task.parent)
+            .filter(|p| p.project == task.project && p.workspace.branch.is_empty())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if parent.depth >= task.depth {
+            return Err(Fault::conflict("上级任务的层级不正确"));
+        }
+        self.prepare_ancestors(&parent)?;
+        let upstream = self.edit.board.tasks.get(&parent.parent);
+        let repo = Path::new(&self.edit.board.projects[&parent.project].path);
+        let workspace = if parent.write_code {
+            self.spaces.prepare(repo, &parent, upstream)?
+        } else {
+            self.spaces.collect(repo, &parent, upstream)?
+        };
+        self.edit.change(&parent.id)?.workspace = workspace;
+        Ok(())
+    }
+
     fn add_tasks(
         &mut self,
         parent: &str,
@@ -141,7 +178,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
             "merge_later" => {
                 let t = self.edit.task(&id)?;
                 if t.status != Status::Completed
-                    || !t.write_code
+                    || !t.has_branch()
                     || t.workspace.merged
                     || t.merging
                     || t.delivery.is_empty()

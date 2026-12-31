@@ -65,7 +65,7 @@ fn prepare_dir(p: &Path) -> Result<()> {
 }
 
 fn checkout(t: &Task) -> Result<&Path> {
-    let path = Path::new(&t.workspace.path);
+    let path = Path::new(t.branch_dir());
     if !path.is_absolute() || branch(path)? != format!("iwork/{}", t.id) {
         return Err(Fault::conflict(format!(
             "任务 {} 的工作区已切换分支，未自动提交",
@@ -147,6 +147,55 @@ fn clean_target(repo: &Path, task: &Task) -> Result<Option<PathBuf>> {
     Ok(dir)
 }
 
+impl TaskWorkspaces {
+    fn create_branch(&self, repo: &Path, t: &Task, parent: Option<&Task>) -> Result<Workspace> {
+        let dir = self.0.join("worktrees").join(&t.project).join(&t.id);
+        let name = format!("iwork/{}", t.id);
+        let mut w = t.workspace.clone();
+        if w.base.is_empty() {
+            if let Some(p) = parent.filter(|p| p.project == t.project) {
+                if p.workspace.branch.is_empty() {
+                    return Err(Fault::conflict("上级任务的分支尚未就绪"));
+                }
+                w.base = revision(repo, &format!("refs/heads/{}", p.workspace.branch))?;
+                w.target = p.workspace.branch.clone();
+            } else {
+                w = self.capture(repo)?
+            }
+        }
+        if dir.exists() {
+            if branch(&dir)? != name {
+                return Err(Fault::conflict("已存在的工作区与任务不匹配"));
+            }
+        } else {
+            prepare_dir(dir.parent().expect("工作区总有上级目录"))?;
+            let exists = run(
+                repo,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{name}"),
+                ],
+            )?;
+            if exists.status.success() {
+                if !ancestor(repo, &w.base, &name)? {
+                    return Err(Fault::conflict("已有分支的起点与任务不符"));
+                }
+                git(repo, &["worktree", "add", "--", path(&dir)?, &name])?;
+            } else {
+                git(
+                    repo,
+                    &["worktree", "add", "-b", &name, "--", path(&dir)?, &w.base],
+                )?;
+            }
+        }
+        w.path = path(&dir)?.to_owned();
+        w.branch = name;
+        Ok(w)
+    }
+}
+
 impl Workspaces for TaskWorkspaces {
     fn capture(&self, repo: &Path) -> Result<Workspace> {
         let target = match branch(repo) {
@@ -187,55 +236,26 @@ impl Workspaces for TaskWorkspaces {
                 ..t.workspace.clone()
             });
         }
-        let dir = self.0.join("worktrees").join(&t.project).join(&t.id);
-        let name = format!("iwork/{}", t.id);
-        let mut w = t.workspace.clone();
-        if w.base.is_empty() {
-            if let Some(p) = parent.filter(|p| p.project == t.project && p.write_code) {
-                w.base = revision(repo, &format!("refs/heads/{}", p.workspace.branch))?;
-                w.target = p.workspace.branch.clone();
-            } else {
-                w = self.capture(repo)?
-            }
+        self.create_branch(repo, t, parent)
+    }
+    fn collect(&self, repo: &Path, t: &Task, parent: Option<&Task>) -> Result<Workspace> {
+        if t.write_code {
+            return Err(Fault::invalid("代码任务直接使用任务分支"));
         }
-        if dir.exists() {
-            if branch(&dir)? != name {
-                return Err(Fault::conflict("已存在的工作区与任务不匹配"));
-            }
-        } else {
-            prepare_dir(dir.parent().expect("工作区总有上级目录"))?;
-            let exists = run(
-                repo,
-                &[
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{name}"),
-                ],
-            )?;
-            if exists.status.success() {
-                if !ancestor(repo, &w.base, &name)? {
-                    return Err(Fault::conflict("已有分支的起点与任务不符"));
-                }
-                git(repo, &["worktree", "add", "--", path(&dir)?, &name])?;
-            } else {
-                git(
-                    repo,
-                    &["worktree", "add", "-b", &name, "--", path(&dir)?, &w.base],
-                )?;
-            }
-        }
-        w.path = path(&dir)?.to_owned();
-        w.branch = name;
+        let mut w = self.create_branch(repo, t, parent)?;
+        w.collection = std::mem::replace(&mut w.path, t.workspace.path.clone());
         Ok(w)
     }
 
     fn checkpoint(&self, t: &Task) -> Result<String> {
-        if !t.write_code {
+        if !t.has_branch() {
             return Ok(String::new());
         }
         let dir = checkout(t)?;
         if dirty(dir)? {
+            if !t.write_code {
+                return Err(Fault::conflict("收取代码的目录有未提交改动，请先处理"));
+            }
             git(dir, &["add", "--all"])?;
             if !run(dir, &["diff", "--cached", "--quiet", "--"])?
                 .status
@@ -251,7 +271,7 @@ impl Workspaces for TaskWorkspaces {
     }
 
     fn changes(&self, t: &Task) -> Result<(String, Vec<u8>)> {
-        if !t.write_code {
+        if !t.has_branch() {
             return Ok(("无代码改动".into(), vec![]));
         }
         let dir = checkout(t)?;
@@ -286,7 +306,7 @@ impl Workspaces for TaskWorkspaces {
         if parent.project != child.project {
             return Err(Fault::invalid("跨项目任务不能合入父分支"));
         }
-        if !child.write_code {
+        if !child.has_branch() {
             return Ok(());
         }
         let dir = checkout(parent)?;
@@ -340,10 +360,10 @@ impl Workspaces for TaskWorkspaces {
         if !t.workspace.merged || t.workspace.branch != format!("iwork/{}", t.id) {
             return Err(Fault::conflict("不清理未合入的分支"));
         }
-        let dir = Path::new(&t.workspace.path);
+        let dir = Path::new(t.branch_dir());
         if dir.is_dir() {
             checkout(t)?;
-            git(repo, &["worktree", "remove", "--", &t.workspace.path])?;
+            git(repo, &["worktree", "remove", "--", t.branch_dir()])?;
         }
         let name = format!("refs/heads/{}", t.workspace.branch);
         if drop_branch

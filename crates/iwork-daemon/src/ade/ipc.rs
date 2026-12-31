@@ -259,7 +259,7 @@ impl Address {
                     .filter(|d| !d.changes.is_empty())
                 {
                     serde_json::to_vec(&json!({"changes":d.changes,"diff":d.diff}))?
-                } else if !t.workspace.path.is_empty() && t.write_code {
+                } else if !t.workspace.path.is_empty() && t.has_branch() {
                     let (changes, patch) = TaskWorkspaces(self.root.clone()).changes(t)?;
                     let diff = if patch.is_empty() {
                         None

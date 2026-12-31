@@ -15,6 +15,9 @@ impl Workspaces for NoIo {
     fn prepare(&self, _: &Path, _: &Task, _: Option<&Task>) -> Result<Workspace> {
         panic!()
     }
+    fn collect(&self, _: &Path, _: &Task, _: Option<&Task>) -> Result<Workspace> {
+        panic!()
+    }
     fn checkpoint(&self, _: &Task) -> Result<String> {
         panic!()
     }
