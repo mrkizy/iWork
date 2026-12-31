@@ -1,4 +1,4 @@
-// 按钮与图标按钮。图标按钮必须带 aria-label 与悬停提示（ui-m1.md 第 2 节第 7 条）。
+// 按钮与图标按钮。图标按钮必须带 aria-label 与悬停提示。
 import { splitProps, type JSX } from "solid-js";
 import { Icon, type IconName } from "./Icon";
 import "./Button.css";

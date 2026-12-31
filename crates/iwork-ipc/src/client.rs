@@ -196,7 +196,7 @@ pub enum IncomingItem {
     Event(Box<pb::Event>),
     ViewResult {
         request_id: u64,
-        // 装箱：查询结果比其他项大得多（对话页带工具调用、审批等），不让每一项都按它占位。
+        // 装箱：查询结果比其他项大得多（例如带执行记录的历史页），不让每一项都按它占位。
         result: Box<pb::QueryResult>,
     },
     Subscribed {

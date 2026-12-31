@@ -12,7 +12,7 @@ const rule = (selector: string) => {
 };
 
 describe("药丸样式", () => {
-  it("一律不换行、默认不被压缩（审批、附件药丸照此）", () => {
+  it("一律不换行、默认不被压缩（含附件）", () => {
     const pill = rule(".iw-pill");
     expect(pill("white-space")).toBe("nowrap");
     expect(pill("flex")).toBe("none");

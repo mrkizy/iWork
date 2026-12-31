@@ -244,7 +244,7 @@ impl Writer {
             let mut prior = String::new();
             for (_, record) in self.db.history(&t.id, 0, 20)? {
                 let m = record.message;
-                if matches!(m.role.as_str(), "user" | "agent" | "assistant") {
+                if matches!(m.role.as_str(), "user" | "agent") {
                     prior.push_str(&format!(
                         "{}：{}\n",
                         m.role,

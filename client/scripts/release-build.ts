@@ -87,7 +87,7 @@ export async function releaseBuild(
   }
   const assemble = assembleArgs(targetDir, platform, programs);
   if (assemble === null) {
-    console.log("M1 不出 Windows 包：只编了客户端，没有装配");
+    console.log("当前不出 Windows 包：只编了客户端，没有装配");
   } else {
     deps.runAssemble(assemble);
   }

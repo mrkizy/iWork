@@ -676,7 +676,7 @@ struct Opened {
 /// T10a 方案 2.4a）：不让 gix 顺着仓库里的东西读到仓库外面去。布局不对时返回点名原因的错误。
 ///
 /// 后台读操作绝不启动外部程序：仓库配置（含 `.git/config`，Agent 的脚本可能写过它）里的 `filter.<name>.clean`
-/// / `smudge` / `process` 会让 gix 在比较内容时以后台服务的权限、在沙箱外运行任意程序。所以打开后从
+/// / `smudge` / `process` 会让 gix 在比较内容时以后台服务的权限运行任意程序。所以打开后从
 /// **内存里的**配置删掉全部 `filter.*` 节（不改磁盘上的配置），只留进程内的换行、编码等转换；删掉的名字
 /// 记下来，用于把需要它们的文件标成「不支持比较」。删完再确认过滤管线里确实没有外部驱动，否则报错（失败即关闭）。
 fn open(repo_root: &RepoRoot, op: &'static str) -> Result<Opened, VcsError> {

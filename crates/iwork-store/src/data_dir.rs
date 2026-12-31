@@ -1,8 +1,5 @@
-//! 数据目录（技术设计 5.1，方案 2.1）：目录结构。
-//!
-//! 根目录在哪、日志子目录叫什么由 `iwork_log::data_dir` 算（客户端也要找日志目录，ADR-0013）；其余子目录只有这里
-//! 知道叫什么，别的模块（迁移的备份、制品的三个区、T04 的 `run/`、T06 写进沙箱只读区的 `attachments/`、`imports/`）
-//! 都问它要路径。
+//! 客户端和后台通过 `iwork_log::data_dir` 共用根目录和日志目录。
+//! 备份、运行文件和制品三个分区的路径由此处管理。
 
 use std::path::{Path, PathBuf};
 
@@ -54,13 +51,7 @@ impl DataDir {
 
     /// 建全部子目录；Unix 下新建的目录权限 0700。已存在的不改权限（用户自己改过就尊重）。
     pub fn ensure_layout(&self) -> Result<(), DataDirError> {
-        let mut dirs = vec![
-            self.root.clone(),
-            self.backups(),
-            self.imports(),
-            self.run(),
-            self.logs(),
-        ];
+        let mut dirs = vec![self.root.clone(), self.backups(), self.run(), self.logs()];
         for area in ALL_AREAS {
             dirs.push(self.area(area));
             dirs.push(self.area_tmp(area));
@@ -95,10 +86,6 @@ impl DataDir {
     /// 区内按哈希存放对象的目录：`<区>/sha256/<前 2 位>/<其余>`。
     pub fn area_objects(&self, area: ArtifactArea) -> PathBuf {
         self.area(area).join("sha256")
-    }
-
-    pub fn imports(&self) -> PathBuf {
-        self.root.join("imports")
     }
 
     pub fn run(&self) -> PathBuf {
@@ -139,9 +126,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = DataDir::from_root(tmp.path().join("data"));
         dir.ensure_layout().unwrap();
-        for sub in ["backups", "imports", "run", "logs"] {
+        for sub in ["backups", "run", "logs"] {
             assert!(dir.root().join(sub).is_dir(), "缺 {sub}/");
         }
+        assert!(!dir.root().join("imports").exists());
         let areas: Vec<_> = ALL_AREAS.iter().map(|a| dir.area(*a)).collect();
         for area in &areas {
             assert!(area.join("tmp").is_dir() && area.join("sha256").is_dir());
@@ -156,6 +144,22 @@ mod tests {
         }
         // 幂等：再来一次不报错
         dir.ensure_layout().unwrap();
+    }
+
+    #[test]
+    fn ade_preserves_preexisting_imports_without_using_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::from_root(tmp.path().join("data"));
+        let old = dir.root().join("imports");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("legacy.txt"), "keep me").unwrap();
+        dir.ensure_layout().unwrap();
+        dir.ensure_layout().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(old.join("legacy.txt")).unwrap(),
+            "keep me"
+        );
+        assert_eq!(std::fs::read_dir(old).unwrap().count(), 1);
     }
 
     #[cfg(unix)]
