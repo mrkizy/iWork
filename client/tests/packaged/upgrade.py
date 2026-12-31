@@ -83,16 +83,25 @@ def inspect(path, host):
             assert backup.execute(pending).fetchall() == [(None,)]
             assert new.execute(pending).fetchall() == [("discard",)]
             invalidated.append("agents_md_drafts")
-        tasks = [json.loads(row[0]) for row in new.execute("SELECT value FROM ade_tasks")]
+        # 宿主升级后还可在界面上新建其他任务，按原始对话的完整编号核对迁入集合。
+        def original(kind):
+            return {r[0] for r in old.execute("SELECT id FROM conversations WHERE kind=?", (kind,))}
+        current = [json.loads(row[0]) for row in new.execute("SELECT value FROM ade_tasks")]
+        tasks = [t for t in current if t["migrated"]]
+        assert {t["id"] for t in tasks} == original("project")
+        assert all(t["migrated"] == (t["creator"] == "migration") for t in current)
+        assert not any(t["id"] in original("assistant_dm") for t in current)
         archives = [json.loads(row[0]) for row in new.execute(
             "SELECT value FROM ade_projection WHERE collection='archives'")]
         assert len(tasks) == 2 and len(archives) == 1
+        assert {a["id"] for a in archives} == original("assistant_dm")
         assert all(t["title"] == "新对话" and t["goal"] == t["original"] for t in tasks)
         assert all("PRIVATE-" not in t["original"] for t in tasks)
         records = new.execute("SELECT data FROM ade_records WHERE task=?", (archives[0]["id"],)).fetchall()
         assert len(records) == 1 and "PRIVATE-" in json.loads(records[0][0])["message"]["text"]
         print(json.dumps(dict(source=BASELINE, legacy_events=n, events_sha256=digests[0],
                               match_original_and_backup=True, integrity="ok", migrated=len(tasks),
+                              created_after_upgrade=len(current)-len(tasks),
                               statuses=sorted(t["status"] for t in tasks), private=len(archives),
                               workspaces=sum(bool(t["workspace"]["path"]) for t in tasks),
                               invalidated=invalidated, migrations=1)))
