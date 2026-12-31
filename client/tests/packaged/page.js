@@ -29,7 +29,6 @@ const find = () => {
   el.scrollIntoView({block:"nearest",inline:"nearest"});
   return el;
 };
-const tick = () => new Promise(resolve => setTimeout(resolve,90));
 switch(step.op){
   case "dump":break;
   case "click":{
@@ -69,6 +68,6 @@ switch(step.op){
   }
   default:throw Error("未知界面操作");
 }
-if(step.op!=="dump")await tick();
+if(step.op!=="dump")return true;
 return {text:document.body.innerText.slice(0,60000),controls:controls().map(describe),
   size:[innerWidth,innerHeight],overflow:[document.body.scrollWidth,document.body.scrollHeight]};

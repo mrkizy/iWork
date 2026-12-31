@@ -7,6 +7,7 @@ import mimetypes
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -65,14 +66,63 @@ def build(root, app_id):
     return spec
 
 
+def fault_daemon(root):
+    """Only a daemon belonging to this purpose-built, isolated host is eligible."""
+    if not (root / "allow-fault-test").is_file():
+        raise ValueError("这个实例没有启用故障测试")
+    info = json.loads((root / "data/run/daemon.lock").read_text())
+    pid = int(info["pid"])
+    if pid < 2:
+        raise ValueError("无效进程号")
+    expected = root / "iWork.app/Contents/MacOS/iwork-daemon"
+    proc = subprocess.run(["ps", "-p", str(pid), "-o", "state=,comm="], capture_output=True, text=True)
+    if proc.returncode == 1 and not proc.stdout.strip():
+        return None
+    proc.check_returncode()
+    parts = proc.stdout.strip().split(maxsplit=1)
+    if parts and parts[0].startswith("Z"):
+        return None
+    if len(parts) != 2 or Path(parts[1]).resolve() != expected:
+        raise ValueError("进程不属于测试副本")
+    return pid
+
+
+def crash(root):
+    old = fault_daemon(root)
+    if old is None:
+        raise ValueError("测试后台未运行")
+    now = time.time()
+    os.kill(old, signal.SIGKILL)
+    result = dict(started=now, killed=old)
+    try:
+        for _ in range(300):
+            time.sleep(0.1)
+            try:
+                pid = fault_daemon(root)
+                phase = json.loads((root / "data/run/daemon.status.json").read_text())["phase"]
+            except (FileNotFoundError, json.JSONDecodeError):
+                continue
+            if pid is not None and pid != old and phase == "Ready":
+                result.update(restarted=pid, ready=time.time())
+                return result
+        raise TimeoutError("客户端未能拉起后台")
+    finally:
+        with (root / "faults.jsonl").open("a") as log:
+            print(json.dumps(result), file=log)
+
+
 def launch(root, source=APP):
     """Requires a fresh directory. Never targets a user's existing application or database."""
     os.umask(0o077)
     root.mkdir()
     for name in ("work", "data", "steps"):
         (root / name).mkdir()
+    rev = os.environ.get("IWORK_TEST_COMMIT", "HEAD")
     with open(root / "commit", "w") as dest:
-        dest.write(output("git", "-C", REPO, "rev-parse", "HEAD") + "\n")
+        dest.write(output("git", "-C", REPO, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}") + "\n")
+    fault_test = os.environ.get("IWORK_FAULT_TEST") == "1"
+    if fault_test:
+        (root / "allow-fault-test").touch(exist_ok=False)
     bundle = root / "iWork.app"
     subprocess.run(["cp", "-cR", source, bundle], check=True)
     binary = bundle / "Contents/MacOS"
@@ -112,6 +162,10 @@ def launch(root, source=APP):
         if daemon.poll() is None:
             daemon.terminate()
         daemon.wait(timeout=30)
+        if fault_test and (root / "data/run/daemon.lock").is_file():
+            pid = fault_daemon(root)
+            if pid is not None and pid != daemon.pid:
+                os.kill(pid, signal.SIGTERM)
 
 
 def step(root, op, **opts):
@@ -137,6 +191,9 @@ def main():
     root = Path(where).resolve()
     if op == "launch":
         launch(root, Path(args[0]).resolve() if args else APP)
+        return
+    if op == "crash":
+        print(json.dumps(crash(root)))
         return
     options = json.loads(args[0]) if args else {}
     if op == "paste":

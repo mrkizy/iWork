@@ -91,8 +91,17 @@ final class Desktop: XCTestCase {
                 } else if action == "size", let w = step["width"] as? Int, let h = step["height"] as? Int {
                     wk.window?.setContentSize(NSSize(width: max(880, min(1800, w)), height: max(640, min(1080, h))))
                 } else if action != "finish" {
-                    let observation: Any? = try await wk.callAsyncJavaScript(source, arguments: ["step":step],
-                                                                      in: nil, contentWorld: world)
+                    if action != "dump" {
+                        let before = ProcessInfo.processInfo.systemUptime
+                        _ = try await wk.callAsyncJavaScript(source, arguments: ["step": step],
+                                                              in: nil, contentWorld: world)
+                        result["dispatch_ms"] = (ProcessInfo.processInfo.systemUptime - before) * 1000
+                        try await Task.sleep(nanoseconds: 90_000_000)
+                    }
+                    let before = ProcessInfo.processInfo.systemUptime
+                    let observation: Any? = try await wk.callAsyncJavaScript(
+                        source, arguments: ["step": ["op": "dump"]], in: nil, contentWorld: world)
+                    result["observe_ms"] = (ProcessInfo.processInfo.systemUptime - before) * 1000
                     result["page"] = observation
                 }
             } catch let error as NSError {
