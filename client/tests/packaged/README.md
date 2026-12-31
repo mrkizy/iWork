@@ -124,7 +124,10 @@ IWORK_REOPEN_TEST=1 python3 client/tests/packaged/run.py "$RUN" launch
 
 ```sh
 python3 -u client/tests/packaged/lifecycle.py "$RUN"
+python3 -u client/tests/packaged/history.py "$RUN"
 python3 client/tests/packaged/run.py "$RUN" finish
 ```
 
 脚本在任务运行中通过 AppKit 关窗，检查隐藏前后状态，再退出第一个宿主。测试命令只有在关窗和确认客户端进程消失之后，才能依次写出两个回执。只读核对客户端不在时已产生的验收信。第二次打开同一份包，核对进程号、同一后台、信件与文件，再在界面通过并合入。前后的操作分别在 first-steps 和 steps，时序在 lifecycle.jsonl。两次 XCTest 都要正常结束。
+
+`history.py` 接着检查 A-4。用执行记录里的命令编号搜索刚才的任务，经界面删除记录后再查。接着创建一个新任务，选「通过但不合入」并重复检查。比较删除前后的项目提交、所有分支、文件摘要和未合入工作区。对本次测试产生的两个 Codex 会话，按任务记录的会话编号定位，仅读取文件系统属性，记录时用编号的摘要。检查结果保存在 history-*.json。导出由 Linux 真实保存面板用例另验。

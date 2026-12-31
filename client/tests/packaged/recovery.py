@@ -34,8 +34,6 @@ class Desktop:
         self.work = root / "work"
         self.project = self.work / "ArcLab"
         self.trees = self.work / "worktrees"
-        if self.project.exists() or self.trees.exists() and any(self.trees.iterdir()):
-            raise ValueError("需要全新测试目录")
 
     def act(self, op, **opts):
         result = step(self.root, op, **opts)
@@ -90,6 +88,8 @@ class Desktop:
 
 def prepare(ui):
     p = ui.project
+    if p.exists() or ui.trees.exists() and any(ui.trees.iterdir()):
+        raise ValueError("需要全新测试目录")
     p.mkdir()
 
     def git(*args):
