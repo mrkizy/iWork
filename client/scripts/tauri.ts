@@ -47,9 +47,16 @@ const deps: ReleaseDeps = {
     await run(args, "pnpm tauri");
   },
   runAssemble(args) {
-    const result = spawnSync(`${REPO_ROOT}scripts/assemble-release.sh`, args, { cwd: REPO_ROOT, stdio: "inherit" });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`装配没过（退出 ${result.status}），没有发布新包`);
+    const runtime = deps.capture(process.execPath, ["runtime/prepare.mjs"], process.env);
+    try {
+      const result = spawnSync(`${REPO_ROOT}scripts/assemble-release.sh`, args, {
+        cwd: REPO_ROOT, stdio: "inherit", env: { ...process.env, IWORK_ADAPTER_RUNTIME: runtime },
+      });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error(`装配没过（退出 ${result.status}），没有发布新包`);
+    } finally {
+      deps.remove(runtime);
+    }
   },
 };
 

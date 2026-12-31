@@ -16,7 +16,9 @@ iwork-proto.workspace = true
 prost.workspace = true
 rfd.workspace = true
 tauri.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tauri-plugin-global-shortcut.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "fs", "process"] }
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,6 +1,6 @@
 //! 后台的结构化日志（T04 方案 2.14；设计 10.3；需求 11）：写 `<数据目录>/logs/daemon.log`。
 //!
-//! 格式、滚动、队列、脱敏都在 `iwork-log`（客户端用同一份，ADR-0013）；这里只放后台自己的：命令、回合、审批的
+//! 格式、滚动、队列、脱敏都在 `iwork-log`（客户端用同一份，ADR-0013）；这里只放后台自己的：命令、回合的
 //! span，以及把 ipc 审计转成后台信号的旁路（[`AuditTap`]）。审计 target（`iwork.ipc.audit`）永远不被级别过滤掉。
 
 use std::path::Path;
@@ -17,17 +17,14 @@ pub use iwork_log::flush_global;
 const ALWAYS_ON: &[&str] = &[iwork_ipc::audit::TARGET];
 const PROGRAM: &str = "iwork-daemon";
 
-/// span 字段名的唯一定义处：命令、回合、审批各一个 span（卡范围 9）。
-/// T04 在请求入口开 `command`；`turn`、`approval` 由 T10 在回合宿主里开（`iwork-core` 不依赖输出端）。
+/// span 字段名的唯一定义处：命令、回合各一个 span（卡范围 9）。
+/// T04 在请求入口开 `command`；`turn` 由 T10 在回合宿主里开（`iwork-core` 不依赖输出端）。
 pub mod span {
     pub fn command(command_id: &str, kind: &str) -> tracing::Span {
         tracing::info_span!("command", command_id, kind)
     }
     pub fn turn(turn_id: &str) -> tracing::Span {
         tracing::info_span!("turn", turn_id)
-    }
-    pub fn approval(approval_id: &str) -> tracing::Span {
-        tracing::info_span!("approval", approval_id)
     }
 }
 
@@ -200,13 +197,30 @@ mod tests {
         use std::path::PathBuf;
         use std::time::Duration;
 
+        use iwork_ipc::server::{ChunkRefused, ConnectionContext, RequestHandler};
+        struct NotWired;
+        impl RequestHandler for NotWired {
+            async fn handle(&self, _: &ConnectionContext, _: pb::Request) -> pb::Response {
+                panic!("本测试没有用户命令")
+            }
+            async fn chunk(&self, _: &ConnectionContext, _: pb::Chunk) -> Result<(), ChunkRefused> {
+                panic!("本测试没有附件")
+            }
+            async fn connection_closed(&self, _: &ConnectionContext) {}
+        }
         struct NeverSnapshot;
         impl EventSource for NeverSnapshot {
             async fn head_seq(&self) -> Result<u64, SourceError> {
                 Ok(0)
             }
             fn scope_streams(&self, scope: &pb::SubscriptionScope) -> Vec<StreamKey> {
-                iwork_app::subscription::scope_streams(scope)
+                vec![StreamKey::all(
+                    if matches!(scope.kind, Some(pb::subscription_scope::Kind::Ade(_))) {
+                        "ade"
+                    } else {
+                        "test"
+                    },
+                )]
             }
             async fn replay(
                 &self,
@@ -260,8 +274,7 @@ mod tests {
         );
         let mut cfg = ServerConfig::new("t");
         cfg.handover_timeout = Duration::from_millis(100);
-        let (server, _publisher) =
-            Server::new(cfg, own(0x51), crate::handler::NotWired, NeverSnapshot);
+        let (server, _publisher) = Server::new(cfg, own(0x51), NotWired, NeverSnapshot);
         let (listener, good) =
             memory::endpoint("tap", peer(UID, 0xC1), Arc::new(move |_| peer(UID, 0x51)));
         let token = tokio_util::sync::CancellationToken::new();

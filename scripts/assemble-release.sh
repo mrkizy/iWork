@@ -139,6 +139,17 @@ if [ "$FORM" = signed ]; then
   [ -n "$SIGN_HASH" ] || die 1 "取不到证书「${SIGN_ID}」的 SHA-1"
 fi
 
+# 由发布包装器传入本轮干净构建的运行时。基础设施的独立核对可单独组装两个二进制。
+install_runtime() {
+  local src="${IWORK_ADAPTER_RUNTIME:-}" target="$1"
+  [ -n "$src" ] || return 0
+  [ -x "$src/node" ] && [ -d "$src/node_modules" ] && [ -f "$src/NODE-LICENSE" ] || die 1 "随包运行时不完整"
+  no_links_in "$src"
+  dest_free "$target"
+  mkdir -p "$(dirname "$target")"
+  cp -R "$src" "$target"
+  no_links_in "$target"
+}
 if [ "$PLATFORM" = macos ]; then
   PKG="$STAGE/iWork.app"
   BIN="$PKG/Contents/MacOS"
@@ -151,11 +162,15 @@ if [ "$PLATFORM" = macos ]; then
   dest_free "$BIN/iwork-daemon"
   cp "$DAEMON" "$BIN/iwork-daemon"                                                           # 4
   chmod 755 "$BIN/iwork-daemon"
+  install_runtime "$PKG/Contents/Resources/ade"
   if [ "$FORM" = unsigned ]; then
     dest_free "$BIN/$MANIFEST_FILE"
     "$ROOT/scripts/write-install-manifest.sh" "$BIN" >/dev/null                               # 5
   else
     [ -e "$BIN/$MANIFEST_FILE" ] && die 1 "签名的包里不能有清单：$BIN/$MANIFEST_FILE"            # 5
+    if [ -n "${IWORK_ADAPTER_RUNTIME:-}" ]; then
+      codesign -f -s "$SIGN_HASH" ${codesign_args[@]+"${codesign_args[@]}"} -i dev.iwork.runtime "$PKG/Contents/Resources/ade/node"
+    fi
     codesign -f -s "$SIGN_HASH" ${codesign_args[@]+"${codesign_args[@]}"} -i "$DAEMON_SIGN_ID" "$BIN/iwork-daemon"
     codesign -f -s "$SIGN_HASH" ${codesign_args[@]+"${codesign_args[@]}"} "$PKG"                                    # 6
   fi
@@ -166,6 +181,7 @@ else
   cp "$CLIENT" "$PKG/iwork-client"
   cp "$DAEMON" "$PKG/iwork-daemon"
   chmod 755 "$PKG/iwork-client" "$PKG/iwork-daemon"
+  install_runtime "$PKG/ade"
   "$ROOT/scripts/write-install-manifest.sh" "$PKG" >/dev/null
 fi
 

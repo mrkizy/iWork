@@ -1,74 +1,142 @@
-//! iWork 客户端的 Tauri 壳：起窗口、把三个命令转给 `iwork-client-core`、把效果（Dock 角标与跳动、外链、选择框、退出）
-//! 落到系统上。连接、界面状态、帧合并等逻辑全部在 `iwork-client-core`，这里不放业务判断。
-//!
-//! macOS 上关窗只关窗口、进程留在 Dock（角标与跳动照常，方案 2.8）；点 Dock 图标重新开窗，新窗口 attach 后
-//! 换一代取帧。Cmd+Q（「退出 iWork」）才退客户端进程。Linux 关窗即退出。
-
-// release 构建在 Windows 上不额外弹出控制台窗口；debug 保留控制台便于看日志。
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-mod bridge;
+//! 唯一的应用窗口。WebView 没有文件系统、进程或外部页面权限。
 mod dock;
-#[cfg(feature = "e2e")]
-mod e2e;
-mod effects;
-mod picker;
+mod native;
 
-use std::sync::Arc;
-
-use bridge::{Cmd, PathCounters};
-use iwork_client_core::{App, Options, ShellEvent};
-use tauri::ipc::{InvokeBody, Request, Response};
+use iwork_client_core::ade::{Desktop, Result, fault};
+use prost::Message;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::webview::NewWindowResponse;
-use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-/// 主窗口的标识：capability 只放行它（capabilities/main.json）。
-pub(crate) const MAIN: &str = "main";
+const MAIN: &str = "main";
 
-struct Bridge {
-    app: App,
-    counters: Arc<PathCounters>,
-    #[cfg(feature = "e2e")]
-    harness: Option<Arc<e2e::Harness>>,
-}
-
-fn raw(request: &Request<'_>) -> Vec<u8> {
-    match request.body() {
-        InvokeBody::Raw(b) => b.clone(),
-        // JSON 体只会出现在回退路径上；入口检查会先拒掉它，这里给空即可。
-        InvokeBody::Json(_) => Vec::new(),
-    }
-}
-
-async fn call(state: &Bridge, cmd: Cmd, request: &Request<'_>) -> Result<Response, String> {
-    let body = raw(request);
-    let result = bridge::dispatch(&state.app, &state.counters, cmd, request.headers(), &body).await;
-    #[cfg(feature = "e2e")]
-    if let Some(h) = &state.harness {
-        h.record(cmd, &body, &result);
-    }
-    result.map(Response::new)
+#[tauri::command]
+fn attach(app: tauri::AppHandle, client: State<'_, Desktop>, events: Channel<Response>) {
+    let client = client.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let effects = native::Effects::default();
+        client
+            .attach(move |patch| {
+                if let Err(e) = effects.apply(&app, &patch) {
+                    native::warn(&app, &e)
+                }
+                events.send(Response::new(patch.encode_to_vec())).is_ok()
+            })
+            .await;
+    });
 }
 
 #[tauri::command]
-async fn attach(state: State<'_, Bridge>, request: Request<'_>) -> Result<Response, String> {
-    call(&state, Cmd::Attach, &request).await
+async fn upload(client: State<'_, Desktop>, request: Request<'_>) -> Result<Value> {
+    let name = request
+        .headers()
+        .get("x-filename")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("clipboard.png");
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(fault("缺少文件内容"));
+    };
+    client.upload(name, bytes.clone()).await
 }
 
 #[tauri::command]
-async fn next_frame(state: State<'_, Bridge>, request: Request<'_>) -> Result<Response, String> {
-    call(&state, Cmd::NextFrame, &request).await
+async fn ui_intent(
+    app: tauri::AppHandle,
+    client: State<'_, Desktop>,
+    action: String,
+    op: String,
+    args: Value,
+) -> Result<Response> {
+    let get = |key: &str| args[key].as_str().unwrap_or_default();
+    let bytes = match action.as_str() {
+        "command" => {
+            if op == "settings" {
+                native::validate_shortcut(&app, get("shortcut"))?;
+            }
+            let result = client.command(&op, args, None).await?;
+            serde_json::to_vec(&result).map_err(fault)?
+        }
+        "query" => {
+            client
+                .query(
+                    &op,
+                    get("id"),
+                    args["before"].as_u64().unwrap_or(0),
+                    get("keyword"),
+                )
+                .await?
+        }
+        "pick" if op == "directory" => {
+            let path = rfd::AsyncFileDialog::new()
+                .pick_folder()
+                .await
+                .map(|p| p.path().to_owned());
+            serde_json::to_vec(&path).map_err(fault)?
+        }
+        "pick" if op == "files" => {
+            let paths = rfd::AsyncFileDialog::new()
+                .pick_files()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| f.path().to_owned())
+                .collect();
+            let refs = native::import(&client, paths).await?;
+            serde_json::to_vec(&refs).map_err(fault)?
+        }
+        "save" => {
+            let filename = std::path::Path::new(get("name"))
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("iWork.txt");
+            if let Some(path) = rfd::AsyncFileDialog::new()
+                .set_file_name(filename)
+                .save_file()
+                .await
+            {
+                let data = if op == "file" {
+                    client.query("file", "", 0, get("keyword")).await?
+                } else {
+                    get("text").as_bytes().to_vec()
+                };
+                path.write(&data).await.map_err(fault)?;
+                b"true".to_vec()
+            } else {
+                b"false".to_vec()
+            }
+        }
+        "open" if op == "link" => {
+            let url = tauri::Url::parse(get("url")).map_err(fault)?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(fault("只可打开网页链接"));
+            }
+            let cmd = if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            let status = tokio::process::Command::new(cmd)
+                .arg(url.as_str())
+                .status()
+                .await
+                .map_err(fault)?;
+            if !status.success() {
+                return Err(fault("打开链接失败"));
+            }
+            b"true".to_vec()
+        }
+        _ => return Err(fault("不支持的操作")),
+    };
+    Ok(Response::new(bytes))
 }
 
-#[tauri::command]
-async fn ui_intent(state: State<'_, Bridge>, request: Request<'_>) -> Result<Response, String> {
-    call(&state, Cmd::UiIntent, &request).await
-}
-
-/// 主窗口只停在应用自身来源（R7、E6）：开发构建是开发服务器，发布构建是 tauri 自定义协议。
 fn is_app_origin(url: &tauri::Url) -> bool {
     match url.scheme() {
-        "tauri" => true,
+        "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => {
             url.host_str() == Some("tauri.localhost")
                 || (cfg!(debug_assertions)
@@ -79,164 +147,112 @@ fn is_app_origin(url: &tauri::Url) -> bool {
     }
 }
 
-/// 主窗口的建法（启动时、macOS 上点 Dock 图标重新开窗时共用）。
 fn main_window<'a, M: Manager<tauri::Wry>>(m: &'a M) -> WebviewWindowBuilder<'a, tauri::Wry, M> {
     WebviewWindowBuilder::new(m, MAIN, WebviewUrl::App("index.html".into()))
         .title("iWork")
-        .inner_size(1440.0, 900.0)
-        // 最小宽度 = tokens.css 的 --window-min-w（ui-m1 2a 第 12b 条，client/tests/window-min-width.test.ts 对拍）
+        .inner_size(1280.0, 820.0)
         .min_inner_size(880.0, 640.0)
-        .on_navigation(|url| {
-            let ok = is_app_origin(url);
-            if !ok {
-                // 只记来源（协议 + 主机 + 端口）：路径与查询串里可能有用户内容
-                tracing::warn!(target: "iwork_client", origin = %url.origin().ascii_serialization(), "主窗口导航到别的来源，已拦下");
-            }
-            ok
-        })
-        // 不开新窗口；外链只经 OpenExternal（网页发 UiIntent，Rust 只放行 http/https）。
+        .on_navigation(is_app_origin)
         .on_new_window(|_, _| NewWindowResponse::Deny)
 }
 
-/// macOS 上点 Dock 图标：窗口关着就重新开一个（新窗口的网页 attach 后换一代取帧，全量开始）。
-#[cfg(target_os = "macos")]
-fn reopen(app: &tauri::AppHandle) {
+fn open(app: &tauri::AppHandle, focus_input: bool) {
     if let Some(w) = app.get_webview_window(MAIN) {
-        let _ = w.set_focus();
-        return;
-    }
-    match main_window(app).build() {
-        Ok(_) => {
-            if let Some(bridge) = app.try_state::<Bridge>() {
-                bridge.app.shell(ShellEvent::WindowOpen(true));
-            }
+        if let Err(e) = w
+            .show()
+            .and_then(|_| w.unminimize())
+            .and_then(|_| w.set_focus())
+        {
+            tracing::warn!(%e,"could not open window")
         }
-        Err(e) => tracing::error!(target: "iwork_client", error = %e, "重新开窗失败"),
+        if focus_input && let Err(e) = w.emit("focus-idea", ()) {
+            tracing::warn!(%e,"focus request failed")
+        }
     }
 }
 
-/// 客户端的可调项。开发构建（`dev` feature）可用 `IWORK_DEV_TIMELINE_CAP` 把时间线行数上限调小，方便对着假后台看裁剪
-/// 与翻页（至少 2：一组最多两行，方案 2.2 第 4 条）；发布构建不认识这个变量（R8）。
-fn options() -> Options {
-    #[allow(unused_mut, reason = "只有 dev 构建改上限")]
-    let mut o = Options {
-        // 界面上的路径把家目录写成 ~（添加项目的路径、父目录）
-        home_dir: std::env::var("HOME").ok(),
-        ..Options::default()
-    };
-    #[cfg(feature = "dev")]
-    if let Ok(v) = std::env::var("IWORK_DEV_TIMELINE_CAP") {
-        match v.parse::<usize>() {
-            Ok(cap) if cap >= 2 => o.timeline_cap = cap,
-            _ => eprintln!("[dev] IWORK_DEV_TIMELINE_CAP={v} 不是不小于 2 的整数，用默认上限"),
+fn dropped(app: tauri::AppHandle, paths: Vec<PathBuf>) {
+    tauri::async_runtime::spawn(async move {
+        let client = app.state::<Desktop>();
+        let result = if paths.len() == 1 && paths[0].is_dir() {
+            Ok(json!({"directory":paths[0]}))
+        } else {
+            native::import(&client, paths)
+                .await
+                .map(|files| json!({"files":files}))
+        };
+        match result {
+            Ok(value) => {
+                if let Err(e) = app.emit_to(MAIN, "dropped", value) {
+                    tracing::warn!(%e,"drop failed")
+                }
+            }
+            Err(f) => native::warn(&app, f["message"].as_str().unwrap_or("附加文件失败")),
         }
-    }
-    o
+    });
 }
 
 fn main() {
-    // 日志最先装：第一次拨号时取身份（清单审计）、判定后台（拒绝审计）都要有地方记（T03 方案 2.12）
     let _log = iwork_client_core::logging::init();
-    // 建不成拨号器（身份取不到、端点目录不安全）不在这里 panic：第一次拨号回 Environment，窗口照常开、整页显示原因、
-    // 留「重试」，修好后重试能连上（T04p 方案 4.7）
-    let dialer = effects::dialer();
-    #[allow(unused_mut, reason = "只有 e2e 构建改上下文")]
-    let mut context = tauri::generate_context!();
-    #[cfg(feature = "e2e")]
-    let harness = e2e::Harness::from_env().map(Arc::new);
-    #[cfg(feature = "e2e")]
-    if let Some(csp) = harness.as_ref().and_then(|h| h.csp.clone()) {
-        context.config_mut().app.security.csp = Some(tauri::utils::config::Csp::Policy(csp));
-    }
-    #[cfg(feature = "e2e")]
-    let setup_harness = harness.clone();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![attach, next_frame, ui_intent])
-        .setup(move |app| {
-            let (core, effects) =
-                tauri::async_runtime::block_on(async { App::start(dialer, options()) });
-            app.manage(Bridge {
-                app: core.clone(),
-                counters: Arc::new(PathCounters::default()),
-                #[cfg(feature = "e2e")]
-                harness: setup_harness.clone(),
-            });
-            #[allow(unused_mut, reason = "只有 e2e 构建加初始化脚本")]
-            let mut window = main_window(app);
-            #[cfg(feature = "e2e")]
-            if let Some(h) = &setup_harness {
-                window = window
-                    .initialization_script(h.script.clone())
-                    .on_document_title_changed(e2e_title_handler(MAIN));
-                if h.other_window {
-                    let handle = app.handle().clone();
-                    e2e::open_other(app, &h.script, move |t| e2e_on_title(&handle, "other", &t))?;
-                }
-            }
-            window.build()?;
-            effects::spawn(app.handle().clone(), core, effects);
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        open(app, true)
+                    }
+                })
+                .build(),
+        )
+        .manage(Desktop::default())
+        .invoke_handler(tauri::generate_handler![attach, upload, ui_intent])
+        .setup(|app| {
+            main_window(app).build()?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            let Some(bridge) = window.app_handle().try_state::<Bridge>() else {
-                return;
-            };
-            match event {
-                WindowEvent::Focused(f) => bridge.app.shell(ShellEvent::Focused(*f)),
-                // 主窗口关了（macOS 上进程留在 Dock）：没人在看了
-                WindowEvent::Destroyed if window.label() == MAIN => {
-                    bridge.app.shell(ShellEvent::WindowOpen(false));
+        .on_window_event(|w, event| match event {
+            WindowEvent::CloseRequested { api, .. } if cfg!(target_os = "macos") => {
+                api.prevent_close();
+                if let Err(e) = w.hide() {
+                    tracing::warn!(%e,"hide window failed")
                 }
-                // 拖文件进来：拖动中给对话区画虚线框，松开把路径附到当前对话（ui-m1.md 第 2 节第 6 条）
-                WindowEvent::DragDrop(drag) => match drag {
-                    tauri::DragDropEvent::Enter { .. } => {
-                        bridge.app.shell(ShellEvent::Dragging(true));
-                    }
-                    tauri::DragDropEvent::Leave => bridge.app.shell(ShellEvent::Dragging(false)),
-                    tauri::DragDropEvent::Drop { paths, .. } => {
-                        let paths = paths
-                            .iter()
-                            .map(|p| p.to_string_lossy().into_owned())
-                            .collect();
-                        bridge.app.shell(ShellEvent::Dropped(paths));
-                    }
-                    _ => {}
-                },
-                _ => {}
             }
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                dropped(w.app_handle().clone(), paths.clone())
+            }
+            _ => {}
         })
-        .build(context)
+        .build(tauri::generate_context!())
         .expect("Tauri 运行时启动失败")
         .run(|app, event| match event {
-            // 最后一个窗口关了（不是显式退出）：macOS 上进程留在 Dock，角标与跳动照常（方案 2.8）
-            RunEvent::ExitRequested {
-                code: None, api, ..
-            } if cfg!(target_os = "macos") => {
-                api.prevent_exit();
-            }
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => reopen(app),
-            // 事件循环结束后进程直接退出、不跑 main 里的析构：日志队列在这里排空
-            RunEvent::Exit => iwork_client_core::logging::flush_global(),
-            _ => {
-                let _ = app;
+            RunEvent::Reopen { .. } => open(app, false),
+            RunEvent::Exit => {
+                if let Err(e) = app.global_shortcut().unregister_all() {
+                    tracing::warn!(%e,"unregister shortcut failed")
+                }
+                iwork_client_core::logging::flush_global()
             }
+            _ => {}
         });
 }
 
-#[cfg(feature = "e2e")]
-fn e2e_on_title<R: tauri::Runtime>(app: &tauri::AppHandle<R>, window: &str, title: &str) {
-    if let Some(bridge) = app.try_state::<Bridge>()
-        && let Some(h) = &bridge.harness
-    {
-        let stats = bridge.app.stats().borrow().clone();
-        h.on_title(app, window, title, &stats, &bridge.counters);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_application_origin_can_navigate() {
+        assert!(is_app_origin(
+            &tauri::Url::parse("tauri://localhost/index.html").unwrap()
+        ));
+        for url in [
+            "tauri://other/",
+            "https://localhost/",
+            "file:///etc/hosts",
+            "https://tauri.localhost.example.org/",
+            "http://127.0.0.1:1430/",
+        ] {
+            assert!(!is_app_origin(&tauri::Url::parse(url).unwrap()));
+        }
     }
-}
-
-#[cfg(feature = "e2e")]
-fn e2e_title_handler(
-    label: &'static str,
-) -> impl Fn(tauri::WebviewWindow, String) + Send + 'static {
-    move |w, t| e2e_on_title(w.app_handle(), label, &t)
 }

@@ -5,7 +5,9 @@
   "windows": ["main"],
   "permissions": [
     "allow-attach",
-    "allow-next-frame",
+    "allow-upload",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "allow-ui-intent"
   ]
 }

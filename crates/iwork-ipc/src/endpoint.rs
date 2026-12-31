@@ -54,6 +54,9 @@ impl LocalEndpoint {
     pub fn for_current_user() -> Result<LocalEndpoint, EndpointError> {
         #[cfg(unix)]
         {
+            if let Some(root) = std::env::var_os("IWORK_DATA_DIR").filter(|s| !s.is_empty()) {
+                return Self::in_run_dir(&PathBuf::from(root).join("run"));
+            }
             let home = std::env::home_dir();
             let run_dir = unix_run_dir(|k| std::env::var_os(k), home)?;
             Self::in_run_dir(&run_dir)
