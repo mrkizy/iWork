@@ -217,3 +217,6 @@ fn decode(mut answer: Value) -> Result<Value> {
     }
     Ok(answer["result"].take())
 }
+
+#[cfg(test)]
+mod tests;
