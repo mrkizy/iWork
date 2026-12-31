@@ -174,6 +174,7 @@ impl Writer {
     }
 
     pub(super) fn dispatch(&mut self) -> Result<()> {
+        self.home_message = None;
         self.change(|e| {
             let r = &mut e.board.reception;
             r.current = r.queue.remove(0);

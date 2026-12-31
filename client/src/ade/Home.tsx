@@ -56,7 +56,7 @@ function IdeaCard(p:{idea:Idea}){
   const [selecting,choose]=createSignal(false);
   const task=()=>v.board.tasks[p.idea.task];
   const live=()=>Object.values(v.timeline).filter(m=>m.task===p.idea.id&&m.role==="agent").map(m=>m.text).join("");
-  const reply=()=>p.idea.done?p.idea.reply:live()||p.idea.reply;
+  const reply=()=>p.idea.done?p.idea.reply:p.idea.reply+live();
   async function pick(index:number){
     if(selecting())return;
     choose(true);

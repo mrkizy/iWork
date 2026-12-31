@@ -23,9 +23,13 @@ fn fragment(outputs: &[Output], role: &str, source: &str, message: &str) -> Opti
 }
 
 impl Output {
-    fn publish(&mut self, publisher: &Publisher, text: String) {
+    fn publish(&mut self, publisher: &Publisher, mut text: String) {
         self.dirty = true;
+        let separate = self.home_paragraph && self.record.message.text.is_empty();
         self.record.message.text.push_str(&text);
+        if separate {
+            text.insert_str(0, "\n\n");
+        }
         transient(
             publisher,
             pb::AdeDelta {
@@ -54,15 +58,20 @@ impl Writer {
             return Ok(());
         };
         let records: Vec<_> = outputs.iter().map(|s| s.record.clone()).collect();
+        let mut reply = String::new();
+        if task == ORCHESTRATOR {
+            for s in outputs.iter().filter(|s| s.record.message.role == "agent") {
+                if s.home_paragraph {
+                    reply.push_str("\n\n");
+                }
+                reply.push_str(&s.record.message.text);
+            }
+        }
         self.change(|e| {
-            if task == ORCHESTRATOR
+            if !reply.is_empty()
                 && let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current)
             {
-                for r in &records {
-                    if r.message.role == "agent" {
-                        idea.reply.push_str(&r.message.text);
-                    }
-                }
+                idea.reply.push_str(&reply);
             }
             e.records.extend(records);
             Ok(())
@@ -78,16 +87,18 @@ impl Writer {
         message: Id,
         text: String,
     ) -> Result<()> {
+        let mut continued = false;
         if let Some(outputs) = self.streams.get_mut(task) {
             let bytes = match outputs.as_slice() {
                 [one] => one.record.message.text.len(),
                 many => many.iter().map(|s| s.record.message.text.len()).sum(),
             };
-            if bytes + text.len() <= MAX_FRAGMENT
-                && let Some(index) = fragment(outputs, role, &source, &message)
-            {
-                outputs[index].publish(&self.publisher, text);
-                return Ok(());
+            if let Some(index) = fragment(outputs, role, &source, &message) {
+                if bytes + text.len() <= MAX_FRAGMENT {
+                    outputs[index].publish(&self.publisher, text);
+                    return Ok(());
+                }
+                continued = true;
             }
             // 单路正文换到新消息即可封存。已编号的正文中间可能穿插其他会话和工具。
             let unfinished = outputs
@@ -102,7 +113,16 @@ impl Writer {
         } else {
             task.to_owned()
         };
+        // 只对总入口显示的段落加空行。切分长消息和同一编号的片段都不产生新段落。
+        let home_paragraph = task == ORCHESTRATOR
+            && role == "agent"
+            && !continued
+            && self
+                .home_message
+                .replace(message.clone())
+                .is_some_and(|previous| message.is_empty() || previous != message);
         let mut stream = Output {
+            home_paragraph,
             source,
             message,
             record: Record {

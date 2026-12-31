@@ -35,6 +35,7 @@ fn open(dir: &DataDir) -> Writer {
         runs: Default::default(),
         forms: Default::default(),
         streams: Default::default(),
+        home_message: None,
         processing: Default::default(),
         detecting: false,
         detected: false,
@@ -315,4 +316,61 @@ fn t13_v2_interleaved_pending_records_survive_checkpoints_exactly_once() {
         assert_eq!(texts.len(), MAX_RECORDS + 2);
         assert!(texts.contains("最后"));
     }
+}
+
+#[test]
+fn o7_home_markdown_keeps_message_boundaries_across_tools_and_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = open(&dir);
+    w.change(|e| {
+        e.board.reception.current = "query".into();
+        e.board.ideas.insert(
+            "query".into(),
+            Idea {
+                id: "query".into(),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+    for signal in [
+        message_chunk("先看", "", "a"),
+        message_chunk("任务。", "", "a"),
+        Signal::Tool("查任务索引".into()),
+        message_chunk("内部说明", "child", "b"),
+    ] {
+        w.signal(ORCHESTRATOR, "run", signal).unwrap();
+    }
+    w.flush(ORCHESTRATOR).unwrap();
+    let table = "|名称|状态|\n|---|---|\n|北港|排队中|";
+    for text in ["|名称|状态|\n", "|---|---|\n|北港|排队中|"] {
+        w.signal(ORCHESTRATOR, "run", message_chunk(text, "", "b"))
+            .unwrap();
+        w.flush(ORCHESTRATOR).unwrap();
+    }
+    for signal in [
+        message_chunk("以上。", "", ""),
+        Signal::Tool("刷新".into()),
+        message_chunk("完毕。", "", ""),
+    ] {
+        w.signal(ORCHESTRATOR, "run", signal).unwrap();
+    }
+    w.flush(ORCHESTRATOR).unwrap();
+    drop(w);
+    let reopened = open(&dir);
+    let raw: String = reopened
+        .db
+        .history("query", 0, 30)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, r)| r.message.role == "agent")
+        .map(|(_, r)| r.message.text)
+        .collect();
+    assert_eq!(raw, format!("先看任务。{table}以上。完毕。"));
+    assert_eq!(
+        reopened.board.ideas["query"].reply,
+        format!("先看任务。\n\n{table}\n\n以上。\n\n完毕。")
+    );
 }

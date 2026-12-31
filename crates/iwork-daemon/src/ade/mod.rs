@@ -109,6 +109,7 @@ struct Running {
 struct Output {
     source: Id,
     message: Id,
+    home_paragraph: bool,
     record: Record,
     checkpointed: Instant,
     dirty: bool,
@@ -124,6 +125,7 @@ struct Writer {
     runs: BTreeMap<Id, Running>,
     forms: BTreeMap<Id, Reply<Value>>,
     streams: BTreeMap<Id, Vec<Output>>,
+    home_message: Option<Id>,
     processing: BTreeSet<Id>,
     detecting: bool,
     detected: bool,

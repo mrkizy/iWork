@@ -359,6 +359,7 @@ async fn serve(
         runs: BTreeMap::new(),
         forms: BTreeMap::new(),
         streams: BTreeMap::new(),
+        home_message: None,
         processing: BTreeSet::new(),
         detecting: false,
         detected: false,

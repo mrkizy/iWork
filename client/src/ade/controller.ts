@@ -55,7 +55,9 @@ export function createView(io:Transport,notify:(s:string)=>void){
         const key=change.collection,id=change.id;
         if(key==="records"){
           const r=json<{task:string;message:Message}>(change.valueJson);
-          if(r.task===detail()||board.ideas[r.task])setTimeline(r.message.id,{...r.message,task:r.task});
+          if(r.task===detail())setTimeline(r.message.id,{...r.message,task:r.task});
+          // 总入口的已保存答复在 ideas 投影中，移除对应的临时片段。
+          else if(board.ideas[r.task]&&timeline[r.message.id])setTimeline(produce(rows=>{delete rows[r.message.id]}));
           continue;
         }
         if(key==="settings"){set("settings",reconcile(json<Board["settings"]>(change.valueJson)));continue}
@@ -71,7 +73,7 @@ export function createView(io:Transport,notify:(s:string)=>void){
       for(const d of p.deltas){
         if(d.role==="diagnostic"){notify(d.text);continue}
         if(d.role==="clone"){setCloneStatus(d.text);continue}
-        if(!d.messageId||d.task!==detail()&&!board.ideas[d.task])continue;
+        if(!d.messageId||d.task!==detail()&&(!board.ideas[d.task]||d.role!=="agent"))continue;
         if(!timeline[d.messageId])setTimeline(d.messageId,{id:d.messageId,task:d.task,role:d.role,text:"",files:[],at:Date.now()});
         setTimeline(d.messageId,"text",s=>s+d.text);
       }
