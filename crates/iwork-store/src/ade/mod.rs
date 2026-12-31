@@ -35,6 +35,9 @@ impl From<DatabaseError> for Fault {
     }
 }
 
+const HISTORY: &str =
+    "SELECT seq,data FROM ade_records WHERE task=?1 AND seq<=?2 ORDER BY seq DESC LIMIT ?3";
+
 pub struct TaskStore {
     db: Connection,
 }
@@ -178,9 +181,15 @@ impl Journal for TaskStore {
         Ok(receipt)
     }
     fn history(&self, id: &str, before: u64, limit: usize) -> Result<Vec<(u64, Record)>> {
-        let mut stmt=self.db.prepare("SELECT seq,data FROM ade_records WHERE task=?1 AND (?2=0 OR seq<?2) ORDER BY seq DESC LIMIT ?3").map_err(DatabaseError::from)?;
+        // 游标 0 表示最新一页。把分支留在 SQL 外，确保联合索引按 task 和 seq 定位。
+        let upper = if before == 0 {
+            i64::MAX
+        } else {
+            integer(before)? - 1
+        };
+        let mut stmt = self.db.prepare(HISTORY).map_err(DatabaseError::from)?;
         let mut rows = stmt
-            .query(params![id, integer(before)?, integer(limit)?])
+            .query(params![id, upper, integer(limit)?])
             .map_err(DatabaseError::from)?;
         let mut batch = Vec::new();
         let mut bytes = 0;
@@ -258,4 +267,23 @@ fn integer(value: impl TryInto<i64>) -> Db<i64> {
 fn number(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(column)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a4_history_pages_seek_to_the_cursor_instead_of_rescanning_newer_rows() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        let plan: String = db
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {HISTORY}"),
+                params!["task", 100, 10],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("seq<?") || plan.contains("seq<=?"), "{plan}");
+    }
 }

@@ -201,3 +201,52 @@ fn a2_file_limit_is_inclusive_and_corruption_is_reported() {
     assert!(files.read(&f).is_err());
     assert!(files.path("../escape").is_err());
 }
+
+#[test]
+fn a4_history_cursor_is_exclusive_ordered_and_scoped_to_one_task() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    let mut db = TaskStore::open(&dir, 5, "a").unwrap();
+    let b = db.load().unwrap();
+    let records: Vec<_> = (0..21)
+        .map(|i| Record {
+            task: if i % 3 == 0 { "other" } else { "t" }.into(),
+            message: Message {
+                id: i.to_string(),
+                ..Default::default()
+            },
+        })
+        .collect();
+    db.commit(Commit {
+        key: "page",
+        actor: "system",
+        at: 9,
+        previous: &b,
+        current: &b,
+        answer: &json!({}),
+        records: &records,
+    })
+    .unwrap();
+    let mut cursor = 0;
+    let mut found = vec![];
+    loop {
+        let page = db.history("t", cursor, 4).unwrap();
+        if page.is_empty() {
+            break;
+        }
+        assert!(page.len() <= 4);
+        assert!(page.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(cursor == 0 || page.last().unwrap().0 < cursor);
+        cursor = page[0].0;
+        found.extend(page.into_iter().rev().map(|(_, r)| r));
+    }
+    let expected: Vec<_> = records
+        .into_iter()
+        .rev()
+        .filter(|r| r.task == "t")
+        .collect();
+    assert_eq!(found, expected);
+    assert!(db.history("t", 1, 3).unwrap().is_empty());
+    assert!(db.history("t", u64::MAX, 3).is_err());
+    assert!(db.history("t", 0, 0).unwrap().is_empty());
+}
