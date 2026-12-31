@@ -60,6 +60,8 @@ final class Desktop: XCTestCase {
         let bridge = root.appendingPathComponent("steps")
         let source = try String(contentsOf: Bundle(for: Desktop.self)
             .url(forResource: "page", withExtension: "js")!, encoding: .utf8)
+        let measure = try String(contentsOf: Bundle(for: Desktop.self)
+            .url(forResource: "measure", withExtension: "js")!, encoding: .utf8)
         let wk = try await waitForWindow()
         let world = WKContentWorld.world(name: "iWorkDesktopTests")
         let start = ProcessInfo.processInfo.systemUptime
@@ -86,7 +88,11 @@ final class Desktop: XCTestCase {
             let action = step["op"] as? String
             var result: [String: Any] = ["elapsed":elapsed, "time":Date().timeIntervalSince1970, "step":slot]
             do {
-                if action == "shot" {
+                if action == "measure" || action == "metrics" {
+                    result["metrics"] = try await wk.callAsyncJavaScript(measure, arguments: ["step":step],
+                                                                        in: nil, contentWorld: world)
+                    result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false
+                } else if action == "shot" {
                     try await screenshot(wk, at: file.appendingPathExtension("png"))
                 } else if action == "size", let w = step["width"] as? Int, let h = step["height"] as? Int {
                     wk.window?.setContentSize(NSSize(width: max(880, min(1800, w)), height: max(640, min(1080, h))))

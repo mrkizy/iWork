@@ -40,3 +40,14 @@ python3 client/tests/packaged/upgrade.py rollback "$FIXTURE" "$RUN"
 ```
 
 `IWORK_FAULT_TEST=1` 是可选的故障注入开关，仅对新启动的专用宿主有效。通过 `run.py "$RUN" crash` 向该副本的后台发送 SIGKILL，检查自动重连并将进程号和时间写入 faults.jsonl。长时间运行的宿主不启用这个开关。
+
+## 窗口可见性和帧时
+
+使用 `IWORK_BENCH_FIXTURE` 指定一个尚不存在的临时目录，运行 `cargo bench -p iwork-bench --bench ade` 产生 500 节点、10 万条历史的压力库。确认基准正常退出后，给这个单独生成的目录添加 `.synthetic-fixture` 空文件，像上面测试升级一样启动新宿主。打开任务树后，采集页面的刷新间隔、单次动作和动作后到下一次动画帧的时长。
+
+```bash
+python3 client/tests/packaged/run.py "$RUN" measure '{"test":"zoom","count":300}'
+python3 client/tests/packaged/run.py "$RUN" metrics
+```
+
+`baseline` 不操作控件，`zoom` 连续点击缩放，`scroll` 在已打开的执行记录中上、下滚动，`type` 对空白输入框作不发送的输入和删除。后两项分别要求打开记录页、空输入框。仅用 `visible` 为真、`visibility` 为 visible、`hidden` 为 0、`complete` 为真、`changed` 等于 `target` 且没有 error 的样本。4 个或 16 个真实并发、负载与内存由外部观察，必须同时附上。脚本调度事件到下一帧只用作定位，硬件按键到显示的时间单独判断。锁屏、后台窗口的无样本不能作为零毫秒。用 `metrics '{"stop":true}'` 终止当前采样。宿主启动后可通过 `IWORK_LOG=info,iwork_agent_acp::contract=debug` 对应的后台日志核对 ACP 出站请求的类型与顺序，启动前设置变量。

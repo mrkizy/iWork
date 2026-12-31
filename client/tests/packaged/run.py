@@ -37,6 +37,7 @@ def build(root, app_id):
     resources = contents / "Resources"
     resources.mkdir()
     shutil.copy(HERE / "page.js", resources)
+    shutil.copy(HERE / "measure.js", resources)
     write_plist(contents / "Info.plist", CFBundleIdentifier="dev.iwork.ade.tests",
                 CFBundleName="DesktopTests", CFBundlePackageType="BNDL", CFBundleVersion="1",
                 CFBundleShortVersionString="1.0", CFBundleExecutable=exe.name)
@@ -55,6 +56,8 @@ def build(root, app_id):
         "IWORK_DATA_DIR": str(root / "data"), "IWORK_WORK_ROOT": str(root / "work"),
         "IWORK_TEST_RUN": str(root), "PATH": os.environ["PATH"],
     }
+    if "IWORK_LOG" in os.environ:
+        environment["IWORK_LOG"] = os.environ["IWORK_LOG"]
     test = dict(BlueprintName="DesktopTests", ProductModuleName="DesktopTests",
                 TestHostPath=str(root / "iWork.app"), TestBundlePath=str(target),
                 TestHostBundleIdentifier=app_id, IsAppHostedTestBundle=True,
