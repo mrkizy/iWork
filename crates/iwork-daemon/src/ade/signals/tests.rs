@@ -105,6 +105,18 @@ fn r1_i4_duplicate_invocation_replays_first_success_and_error_across_reopen() {
         again.board.letters[one["letter"].as_str().unwrap()].task,
         "a"
     );
+    let history = again.db.history("a", 0, 20).unwrap();
+    let mut errors = history.iter().filter(|(_, r)| r.message.role == "error");
+    let failure = &errors
+        .next()
+        .expect("协作工具出错应记入本任务执行记录")
+        .1
+        .message;
+    assert!(failure.text.contains("iwork_send_letter"));
+    assert!(failure.text.contains("text"));
+    assert!(!failure.text.contains("缺正文"));
+    assert!(errors.next().is_none());
+    assert!(again.db.history("b", 0, 20).unwrap().is_empty());
     let other = again.invoke("b", "step-b", "1", tool, body).unwrap();
     assert_ne!(other, one);
     assert_eq!(again.board.letters.len(), 2);

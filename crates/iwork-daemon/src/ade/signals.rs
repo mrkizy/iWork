@@ -120,7 +120,13 @@ impl Writer {
         match result {
             Ok(receipt) => decode(receipt.answer),
             Err(f) if f.code != Code::Internal => {
-                self.transact(&key, task, |_| Ok(json!({"error":f})))?;
+                self.transact(&key, task, |e| {
+                    if task != ORCHESTRATOR && e.board.tasks.contains_key(task) {
+                        let detail = format!("{tool} 未成功。{}", f.message);
+                        e.record(task, e.message("error", detail, vec![]));
+                    }
+                    Ok(json!({"error":f}))
+                })?;
                 Err(f)
             }
             Err(f) => Err(f),
