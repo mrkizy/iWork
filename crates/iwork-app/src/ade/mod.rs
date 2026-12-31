@@ -222,7 +222,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
             "iwork_spawn_tasks" => {
                 let drafts = serde_json::from_value(take(&mut args, "tasks"))?;
                 let tasks = self.add_tasks(caller, "agent", None, drafts)?;
-                Ok(json!({"tasks":tasks}))
+                Ok(json!({"tasks":tasks,"next_step":CHILDREN_PENDING}))
             }
             "iwork_submit_result" => Ok(json!({"delivery":self.edit.submit(caller,&args,files)?})),
             "iwork_get_task" => {
@@ -248,7 +248,12 @@ impl<W: Workspaces> Application<'_, '_, W> {
                     .filter(|t| t.parent == target.id)
                     .map(dispatch::summary)
                     .collect::<Vec<_>>();
-                Ok(json!({"task":dispatch::summary(target),"letters":letters,"children":children}))
+                let mut result =
+                    json!({"task":dispatch::summary(target),"letters":letters,"children":children});
+                if has_children(b, caller) {
+                    result["next_step"] = CHILDREN_PENDING.into();
+                }
+                Ok(result)
             }
             _ => Err(Fault::invalid("未知协作工具")),
         }

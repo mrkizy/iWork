@@ -2,6 +2,9 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+/// 子任务合入须等上级回合释放工作区。显式说明等待条件，避免占住最后一个并发名额。
+pub const CHILDREN_PENDING: &str = "如无其他独立工作，请立即结束本轮，不要休眠或轮询。结束本轮后 iWork 才能合入子任务，届时自动汇总结果并唤醒你。";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Work {
     Run(Id),

@@ -65,7 +65,7 @@ pub fn catalog(dispatch: bool) -> Vec<Value> {
         ),
         tool(
             "iwork_get_task",
-            "查看本任务与信件，或指定直接子任务编号查看其状态。",
+            "查看本任务与信件，或指定直接子任务编号查看其状态。不要轮询子任务，结束本轮后自动唤醒。",
             json!({"child":text()}),
             &[],
         ),

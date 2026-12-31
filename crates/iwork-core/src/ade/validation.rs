@@ -15,8 +15,13 @@ impl Edit<'_> {
         if t.status != Status::Active || !t.delivery.is_empty() {
             return Err(Fault::conflict("任务未在执行或已经交付"));
         }
-        if has_children(self.board, id) || pending(self.board, id) {
-            return Err(Fault::conflict("仍有未结束的子任务或待答复的信"));
+        if has_children(self.board, id) {
+            return Err(Fault::conflict(format!(
+                "仍有未结束的子任务。{CHILDREN_PENDING}"
+            )));
+        }
+        if pending(self.board, id) {
+            return Err(Fault::conflict("仍有待答复的信，答复后会自动唤醒。"));
         }
         let number = self
             .board

@@ -312,7 +312,10 @@ impl Edit<'_> {
             letter.title, decision, choice, answer.text
         );
         if !effects.spawned.is_empty() {
-            text.push_str(&format!("\n已建立子任务：{}", effects.spawned.join("、")))
+            text.push_str(&format!(
+                "\n已建立子任务：{}\n{CHILDREN_PENDING}",
+                effects.spawned.join("、")
+            ))
         }
         if matches!(self.task(id)?.status, Status::Blocked | Status::ReviewReady) {
             self.move_to(id, Action::Wake)?

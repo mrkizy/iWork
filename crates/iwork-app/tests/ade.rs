@@ -213,3 +213,63 @@ fn r1_r2_bound_catalog_and_no_forged_caller() {
     );
     assert!(a.edit.board.letters.is_empty());
 }
+
+#[test]
+fn t6_t7_r3_dispatch_and_child_progress_tell_parent_how_to_release_slot() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let created = a.user("create_task", candidate("A"), vec![]).unwrap();
+    let id = created["ids"][0].as_str().unwrap();
+    a.edit.start(id).unwrap();
+    let receipt = a
+        .tool(
+            id,
+            "iwork_spawn_tasks",
+            json!({"tasks":[candidate("A")]}),
+            vec![],
+        )
+        .unwrap();
+    let child = receipt["tasks"][0].as_str().unwrap();
+    let progress = a.tool(id, "iwork_get_task", json!({}), vec![]).unwrap();
+    let specific = a
+        .tool(id, "iwork_get_task", json!({"child":child}), vec![])
+        .unwrap();
+    for result in [receipt, progress, specific] {
+        let next = result["next_step"].as_str().unwrap();
+        assert!(next.contains("结束本轮") && next.contains("自动") && next.contains("轮询"));
+    }
+}
+#[test]
+fn t6_t7_topic_reply_does_not_ask_parent_to_poll() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let created = a.user("create_task", candidate("A"), vec![]).unwrap();
+    let id = created["ids"][0].as_str().unwrap();
+    a.edit.start(id).unwrap();
+    let topic = json!({"title":"测试","goal":"检查","background":"进度","write_code":false});
+    let letter = a
+        .edit
+        .send(
+            id,
+            json!({"kind":"topics","title":"拆分","description":"两个模块","topics":[topic,topic]}),
+            vec![],
+        )
+        .unwrap();
+    a.edit.end_turn(id).unwrap();
+    a.user(
+        "reply",
+        json!({"id":letter,"answer":{"selected":[0,1]}}),
+        vec![],
+    )
+    .unwrap();
+    let message = &a.edit.task(id).unwrap().pending[0].text;
+    assert!(message.contains("结束本轮") && message.contains("自动") && message.contains("轮询"));
+}
