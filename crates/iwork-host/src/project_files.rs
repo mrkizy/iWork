@@ -144,7 +144,11 @@ fn with_ignore_line(existing: &str) -> Option<String> {
     if last_rule == Some(IGNORE_LINE) {
         return None;
     }
-    let mut out = existing.to_owned();
+    let mut out = if existing.is_empty() {
+        "/.gitignore\n".to_owned()
+    } else {
+        existing.to_owned()
+    };
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
@@ -253,7 +257,10 @@ mod tests {
 
     #[test]
     fn ignore_line_is_appended_unless_it_is_already_the_last_rule() {
-        assert_eq!(with_ignore_line(""), Some("/project.toml\n".to_owned()));
+        assert_eq!(
+            with_ignore_line(""),
+            Some("/.gitignore\n/project.toml\n".to_owned())
+        );
         assert_eq!(
             with_ignore_line("*.log"),
             Some("*.log\n/project.toml\n".to_owned())

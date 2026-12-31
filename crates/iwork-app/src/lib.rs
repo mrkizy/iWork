@@ -23,3 +23,5 @@ pub mod settings_command;
 pub mod subscription;
 pub mod turn_command;
 pub mod views;
+
+pub mod ade;

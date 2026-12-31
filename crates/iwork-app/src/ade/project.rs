@@ -1,0 +1,195 @@
+use super::*;
+use iwork_domain::id::ProjectId;
+use iwork_ports::project_files::{ProjectDirectories, ProjectMarkerStore};
+use iwork_ports::vcs::{Detection, ProgressSink, VcsProvider};
+use std::path::PathBuf;
+
+fn err(e: impl ToString) -> Fault {
+    Fault::invalid(e.to_string())
+}
+
+pub fn adding(op: &str) -> bool {
+    matches!(
+        op,
+        "add_project" | "new_project" | "clone_project" | "init_project" | "relocate_project"
+    )
+}
+
+pub struct ProjectService<'a, V, D, M> {
+    pub vcs: &'a V,
+    pub dirs: &'a D,
+    pub markers: &'a M,
+    pub default_dir: &'a Path,
+}
+
+impl<V: VcsProvider, D: ProjectDirectories, M: ProjectMarkerStore> ProjectService<'_, V, D, M> {
+    pub async fn prepare(
+        &self,
+        board: &Board,
+        new_id: ProjectId,
+        op: &str,
+        arg: &Value,
+        sink: impl ProgressSink + 'static,
+    ) -> Result<Project> {
+        let dest = optional(arg, "path").trim();
+        if !dest.is_empty() && !Path::new(dest).is_absolute() {
+            return Err(Fault::invalid("请提供绝对路径"));
+        }
+        let path = if matches!(op, "new_project" | "clone_project") {
+            let parent = if dest.is_empty() {
+                self.default_dir
+            } else {
+                Path::new(dest)
+            };
+            let name = optional(arg, "name").trim();
+            let url = optional(arg, "url").trim().trim_end_matches('/');
+            let name = if name.is_empty() && op == "clone_project" {
+                url.rsplit(['/', ':'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(".git")
+            } else {
+                name
+            };
+            if op == "clone_project"
+                && (url.is_empty()
+                    || url.starts_with('-')
+                    || url.contains("://")
+                        && url.split("://").nth(1).is_some_and(|s| {
+                            s.split('/')
+                                .next()
+                                .is_some_and(|a| a.contains('@') && !a.starts_with("git@"))
+                        }))
+            {
+                return Err(Fault::invalid(
+                    "使用不含凭据的克隆地址，由本机版本控制工具处理登录",
+                ));
+            }
+            let target = self
+                .dirs
+                .create_project_dir(parent, name)
+                .await
+                .map_err(err)?;
+            if op == "clone_project" {
+                self.vcs
+                    .clone_repository(url, &target, sink)
+                    .await
+                    .map_err(err)?;
+            } else {
+                self.vcs.init(&target).await.map_err(err)?;
+            }
+            target
+        } else {
+            let target = PathBuf::from(required(arg, "path")?);
+            if op == "init_project"
+                && matches!(
+                    self.vcs.detect(&target).await.map_err(err)?,
+                    Detection::NotVersionControlled
+                )
+            {
+                self.vcs.init(&target).await.map_err(err)?;
+            }
+            target
+        };
+        let Detection::Repository { root, shared_dir } =
+            self.vcs.detect(&path).await.map_err(err)?
+        else {
+            let mut f = Fault::invalid("该文件夹还没有版本控制，请先初始化并创建首次提交。");
+            f.details = "initialization_required".into();
+            return Err(f);
+        };
+        let identity = shared_dir.to_string_lossy().into_owned();
+        let prior = board.projects.values().find(|p| p.identity == identity);
+        let root = if let Some(prior) = prior.filter(|p| !p.missing) {
+            PathBuf::from(&prior.path)
+        } else {
+            root.0
+        };
+        let marker = self.markers.read(&root).await.map_err(err)?;
+        if op == "relocate_project" {
+            let id = required(arg, "id")?;
+            if !board.projects.contains_key(id) || marker.is_none_or(|m| m.to_string() != id) {
+                return Err(Fault::conflict("所选目录的项目编号不匹配，无法重新定位"));
+            }
+        }
+        let id = match marker {
+            Some(id) => id,
+            None => {
+                let id = if let Some(p) = prior {
+                    p.id.parse().map_err(err)?
+                } else {
+                    new_id
+                };
+                self.markers.write(&root, id).await.map_err(err)?;
+                id
+            }
+        }
+        .to_string();
+        if prior.is_some_and(|p| p.id != id) {
+            return Err(Fault::conflict("项目标记与已登记的仓库不一致"));
+        }
+        if board.projects.get(&id).is_some_and(|p| {
+            !p.missing && !p.removed && p.identity != identity && op != "relocate_project"
+        }) {
+            return Err(Fault::conflict(
+                "项目编号已经登记在其他目录，请先核对原路径",
+            ));
+        }
+        let name = root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Ok(Project {
+            id,
+            name,
+            path: root.to_string_lossy().into_owned(),
+            identity,
+            ..Default::default()
+        })
+    }
+}
+impl<W: Workspaces> Application<'_, '_, W> {
+    pub fn register(&mut self, mut project: Project) -> Result<Value> {
+        let id = project.id.clone();
+        if let Some(old) = self.edit.board.projects.get(&id) {
+            project.pinned = old.pinned;
+            project.vendor.clone_from(&old.vendor);
+            project.model.clone_from(&old.model);
+            project.effort.clone_from(&old.effort);
+            project.checks.clone_from(&old.checks);
+        }
+        project.last_active = self.edit.now;
+        self.edit.board.projects.insert(id.clone(), project);
+        Ok(json!({"id":id}))
+    }
+    pub(super) fn update_project(&mut self, id: &str, op: &str, arg: &Value) -> Result<()> {
+        let vendor = optional(arg, "vendor");
+        if op == "project_settings" && !vendor.is_empty() {
+            ensure_provider(self.edit.board, vendor)?;
+        }
+        let p = self
+            .edit
+            .board
+            .projects
+            .get_mut(id)
+            .filter(|p| !p.removed)
+            .ok_or_else(|| Fault::missing("项目不存在"))?;
+        match op {
+            "remove_project" => p.removed = true,
+            "pin_project" => p.pinned = !p.pinned,
+            "project_settings" => {
+                p.vendor = vendor.into();
+                p.model = optional(arg, "model").into();
+                p.effort = optional(arg, "effort").into();
+                let cmds: Vec<String> = serde_json::from_value(arg["checks"].clone())?;
+                p.checks = cmds
+                    .into_iter()
+                    .filter(|cmd| !cmd.trim().is_empty())
+                    .collect();
+            }
+            _ => return Err(Fault::invalid("未知项目操作")),
+        }
+        Ok(())
+    }
+}

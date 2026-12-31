@@ -1,0 +1,215 @@
+//! O-1–7、R-1、R-2、T-4：以绑定的来源驱动应用命令。
+use iwork_app::ade::{Application, index, tools};
+use iwork_core::ade::Edit;
+use iwork_domain::ade::*;
+use iwork_ports::ade::Workspaces;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct NoIo;
+impl Workspaces for NoIo {
+    fn capture(&self, _: &Path) -> Result<Workspace> {
+        panic!()
+    }
+    fn prepare(&self, _: &Path, _: &Task, _: Option<&Task>) -> Result<Workspace> {
+        panic!()
+    }
+    fn checkpoint(&self, _: &Task) -> Result<String> {
+        panic!()
+    }
+    fn changes(&self, _: &Task) -> Result<(String, Vec<u8>)> {
+        panic!()
+    }
+    fn integrate(&self, _: &Task, _: &Task) -> Result<()> {
+        panic!()
+    }
+    fn sync_target(&self, _: &Path, _: &Task) -> Result<String> {
+        panic!()
+    }
+    fn land(&self, _: &Path, _: &Task, _: &str) -> Result<()> {
+        panic!()
+    }
+    fn clean(&self, _: &Path, _: &Task, _: bool) -> Result<()> {
+        panic!()
+    }
+}
+fn new_id() -> Id {
+    static N: AtomicUsize = AtomicUsize::new(1);
+    N.fetch_add(1, Ordering::Relaxed).to_string()
+}
+fn board() -> Board {
+    let mut b = Board::default();
+    b.settings.vendor = "v".into();
+    b.providers.insert(
+        "v".into(),
+        Provider {
+            id: "v".into(),
+            available: true,
+            ..Default::default()
+        },
+    );
+    for name in ["A", "B"] {
+        b.projects.insert(
+            name.into(),
+            Project {
+                id: name.into(),
+                name: name.into(),
+                ..Default::default()
+            },
+        );
+    }
+    b
+}
+fn idea(a: &mut Application<NoIo>) -> Id {
+    let q = a
+        .user(
+            "submit_idea",
+            json!({"text":" 原话\n保持不动 "}),
+            vec![FileRef {
+                name: "f".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    let id = q["message_id"].as_str().unwrap().to_owned();
+    a.edit.board.reception.current = id.clone();
+    id
+}
+fn candidate(p: &str) -> Value {
+    json!({"title":"指明任务","goal":"目标","project":p,"reason":"明确指向","background":"背景","write_code":false})
+}
+
+#[test]
+fn o1_o5_reception_does_not_block_or_invent_a_project() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let i = idea(&mut a);
+    let j = idea(&mut a);
+    assert_eq!(a.edit.board.reception.queue, [i, j]);
+    a.edit.board.projects.clear();
+    let k = idea(&mut a);
+    assert!(a.edit.board.ideas[&k].reply.contains("添加项目"));
+    assert!(a.edit.board.tasks.is_empty());
+}
+#[test]
+fn o2_o3_o6_o7_receipt_restores_original_limits_index_and_relinks() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let id = idea(&mut a);
+    let mut args = candidate("A");
+    args["message_id"] = json!("forged");
+    assert!(
+        a.tool(ORCHESTRATOR, "iwork_create_task", args.clone(), vec![])
+            .is_err()
+    );
+    args["message_id"] = json!(id);
+    args["goal"] = json!("中".repeat(220));
+    let output = a
+        .tool(ORCHESTRATOR, "iwork_create_task", args.clone(), vec![])
+        .unwrap();
+    assert!(
+        a.tool(ORCHESTRATOR, "iwork_create_task", args, vec![])
+            .is_err()
+    );
+    let task = output["task"].as_str().unwrap();
+    let t = a.edit.task(task).unwrap();
+    assert_eq!(t.original, " 原话\n保持不动 ");
+    assert_eq!(t.background, "背景");
+    assert_eq!(t.files[0].name, "f");
+    assert_eq!(output["receipt"]["vendor"], "v");
+    let list = index(a.edit.board, &json!({"status":"queued","project":"A"}));
+    assert_eq!(list[0].as_object().unwrap().len(), 6);
+    assert_eq!(list[0]["goal"].as_str().unwrap().chars().count(), 200);
+    assert!(index(a.edit.board, &json!({"keyword":"原话"})).is_empty());
+    assert!(
+        a.tool(
+            ORCHESTRATOR,
+            "iwork_cancel_task",
+            json!({"message_id":"wrong","task":task}),
+            vec![]
+        )
+        .is_err()
+    );
+    let new = a
+        .user("reassign", json!({"id":id,"project":"B"}), vec![])
+        .unwrap();
+    let t2 = a.edit.task(new["task"].as_str().unwrap()).unwrap();
+    assert_eq!(t2.original, " 原话\n保持不动 ");
+    assert_eq!(t2.project, "B");
+    assert_eq!(t2.linked, task);
+    assert_eq!(a.edit.task(task).unwrap().linked, t2.id);
+    assert_eq!(a.edit.task(task).unwrap().status, Status::Cancelling);
+}
+#[test]
+fn o4_choices_are_deferred_and_single_use() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let id = idea(&mut a);
+    assert!(
+        a.tool(
+            ORCHESTRATOR,
+            "iwork_ask_placement",
+            json!({"message_id":id,"candidates":[candidate("A")]}),
+            vec![]
+        )
+        .is_err()
+    );
+    a.tool(
+        ORCHESTRATOR,
+        "iwork_ask_placement",
+        json!({"message_id":id,"candidates":[candidate("A"),candidate("B")]}),
+        vec![],
+    )
+    .unwrap();
+    assert!(a.edit.board.tasks.is_empty());
+    let pick = json!({"id":id,"index":1});
+    a.user("select_placement", pick.clone(), vec![]).unwrap();
+    assert!(a.user("select_placement", pick, vec![]).is_err());
+    assert_eq!(a.edit.board.tasks.values().next().unwrap().project, "B");
+}
+#[test]
+fn r1_r2_bound_catalog_and_no_forged_caller() {
+    assert_eq!(tools::catalog(true).len(), 7);
+    assert_eq!(tools::catalog(false).len(), 5);
+    assert!(DEFAULT_PROMPT.chars().count() <= 500 && tools::DISPATCH_PROMPT.chars().count() <= 500);
+    for t in tools::catalog(true) {
+        assert!(!tools::allowed(false, t["name"].as_str().unwrap()));
+    }
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let created = a.user("create_task", candidate("A"), vec![]).unwrap();
+    let id = created["ids"][0].as_str().unwrap();
+    a.edit.start(id).unwrap();
+    assert!(
+        a.tool(
+            id,
+            "iwork_send_letter",
+            json!({"task":"forged","kind":"notice","title":"a","text":"b"}),
+            vec![]
+        )
+        .is_err()
+    );
+    assert!(a.tool(id, "iwork_reply", json!({}), vec![]).is_err());
+    assert!(
+        a.tool(ORCHESTRATOR, "iwork_submit_result", json!({}), vec![])
+            .is_err()
+    );
+    assert!(a.edit.board.letters.is_empty());
+}

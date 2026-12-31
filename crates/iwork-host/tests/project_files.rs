@@ -39,7 +39,7 @@ async fn marker_round_trips_and_is_never_overwritten() {
     assert_eq!(store.read(root).await, Ok(Some(first)), "原 ID 不变");
     assert_eq!(
         std::fs::read_to_string(root.join(".iwork/.gitignore")).unwrap(),
-        "/project.toml\n",
+        "/.gitignore\n/project.toml\n",
         "写标记时忽略它，第二次写不重复追加"
     );
 }
