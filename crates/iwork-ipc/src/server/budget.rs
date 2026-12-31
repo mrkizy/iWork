@@ -234,6 +234,20 @@ impl ConnectionBudget {
                 return false;
             };
             let same_stream = match (&prev.event, new_ev) {
+                // 任务增量没有偏移量，只能按发布顺序拼接相邻的同一条正文。
+                (Some(Transient::AdeDelta(p)), Transient::AdeDelta(n))
+                    if !p.task.is_empty()
+                        && !p.message_id.is_empty()
+                        && !p.role.is_empty()
+                        && !p.text.is_empty()
+                        && !n.text.is_empty()
+                        && p.task == n.task
+                        && p.message_id == n.message_id
+                        && p.role == n.role =>
+                {
+                    true
+                }
+                (_, Transient::AdeDelta(_)) => return false,
                 (Some(Transient::MessageDelta(p)), Transient::MessageDelta(n)) => {
                     p.message_id == n.message_id
                 }
@@ -252,6 +266,9 @@ impl ConnectionBudget {
             }
             let mut merged = prev.clone();
             let appended = match (&mut merged.event, new_ev) {
+                (Some(Transient::AdeDelta(p)), Transient::AdeDelta(n)) => {
+                    append_text(&mut p.text, &n.text)
+                }
                 (Some(Transient::MessageDelta(p)), Transient::MessageDelta(n)) => {
                     append(&mut p.text, p.offset, &n.text, n.offset)
                 }
@@ -282,7 +299,11 @@ impl ConnectionBudget {
 
 /// 把 `next` 拼到 `text` 后面：要求 `next_offset == offset + text.len()`、拼完不超过 `MAX_CHUNK_DATA`。
 fn append(text: &mut String, offset: u64, next: &str, next_offset: u64) -> bool {
-    if next_offset != offset + text.len() as u64 || text.len() + next.len() > MAX_CHUNK_DATA {
+    offset.checked_add(text.len() as u64) == Some(next_offset) && append_text(text, next)
+}
+
+fn append_text(text: &mut String, next: &str) -> bool {
+    if text.len() + next.len() > MAX_CHUNK_DATA {
         return false;
     }
     text.push_str(next);
@@ -405,6 +426,131 @@ mod tests {
         assert_eq!(b.used(), one * 2);
         b.clear();
         assert_eq!(b.used(), 0);
+    }
+
+    fn ade(task: &str, id: &str, role: &str, text: &str, ids: &[u32]) -> Outbound {
+        Outbound::Transient {
+            ids: ids.to_vec(),
+            event: pb::TransientEvent {
+                event: Some(Transient::AdeDelta(pb::AdeDelta {
+                    task: task.into(),
+                    message_id: id.into(),
+                    role: role.into(),
+                    text: text.into(),
+                })),
+            },
+        }
+    }
+
+    #[test]
+    #[ignore = "连接内存预算对照，逐组单独运行"]
+    fn ade_pressure_cost() {
+        let first = ade(
+            "01MB71FKCT6TYGZYJZ97CSNV9P",
+            "01MB71FKKTQX220DJ7MNQ27KMR",
+            "agent",
+            "正在执行",
+            &[1],
+        );
+        let trials = 50_000;
+        for (name, room) in [("normal", 4096), ("tight", 16), ("full", 0)] {
+            let mut accepted = 0;
+            let live = first.encoded_len() + room;
+            let start = std::time::Instant::now();
+            for _ in 0..trials {
+                let mut b = ConnectionBudget::new(live + 1, 1);
+                assert_eq!(b.push_live(first.clone()), Push::Queued);
+                if b.push_live(first.clone()) == Push::Queued {
+                    accepted += 1;
+                }
+                assert!(std::hint::black_box(b).used() <= live);
+            }
+            println!(
+                "budget {name} trials={trials} accepted={accepted} us={}",
+                start.elapsed().as_micros()
+            );
+        }
+    }
+
+    #[test]
+    fn ade_adjacent_text_fits_even_when_an_extra_frame_would_overflow() {
+        let first = ade("task", "row", "agent", "第一", &[1, 2]);
+        let together = ade("task", "row", "agent", "第一段", &[1, 2]);
+        let live = together.encoded_len();
+        let mut b = ConnectionBudget::new(live + 1, 1);
+        assert_eq!(b.push_live(first), Push::Queued);
+        for separate in [
+            ade("task", "row", "agent", "a", &[1]),
+            ade("task", "row", "agent", "a", &[2, 1]),
+            ade("task", "row", "thought", "a", &[1, 2]),
+            ade("task", "row2", "agent", "a", &[1, 2]),
+            ade("other", "row", "agent", "a", &[1, 2]),
+            ade("task", "row", "agent", "过长", &[1, 2]),
+        ] {
+            assert_eq!(b.push_live(separate), Push::Overflow);
+        }
+        assert_eq!(
+            b.push_live(ade("task", "row", "agent", "段", &[1, 2])),
+            Push::Queued
+        );
+        assert_eq!(b.used(), live);
+        assert_eq!(b.queue.len(), 1);
+        let mut expected = BytesMut::new();
+        let mut actual = BytesMut::new();
+        together.encode(&mut expected);
+        b.queue.front().unwrap().0.encode(&mut actual);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn ade_separate_records_keep_their_original_order_and_limits() {
+        let frame = || ade("a", "b", "subagent", "x", &[1]);
+        for barrier in [
+            persisted(1, 0),
+            Outbound::Response(Box::default()),
+            ade("a", "c", "subagent", "x", &[1]),
+            ade("", "", "diagnostic", "x", &[1]),
+        ] {
+            let mut b = ConnectionBudget::new(frame().encoded_len() + barrier.encoded_len() + 4, 1);
+            assert_eq!(b.push_live(frame()), Push::Queued);
+            assert_eq!(b.push_live(barrier), Push::Queued);
+            let before = b.used();
+            assert_eq!(b.push_live(frame()), Push::Overflow);
+            assert_eq!(b.used(), before);
+        }
+        for (task, id, role, text) in [
+            ("", "id", "agent", "a"),
+            ("task", "", "agent", "a"),
+            ("task", "id", "", "x"),
+            ("task", "id", "agent", ""),
+            ("", "", "clone", "1"),
+            ("task", "id", "agent", &"x".repeat(MAX_CHUNK_DATA)),
+        ] {
+            let first = ade(task, id, role, text, &[1]);
+            let mut b = ConnectionBudget::new(first.encoded_len() + 4, 1);
+            assert_eq!(b.push_live(first), Push::Queued);
+            assert_eq!(b.push_live(ade(task, id, role, "b", &[1])), Push::Overflow);
+        }
+    }
+
+    #[test]
+    fn ade_recomputes_all_length_prefixes_on_merge() {
+        let first = ade("task", "id", "agent", &"a".repeat(127), &[1]);
+        let mut b = ConnectionBudget::new(first.encoded_len() + 2, 1);
+        assert_eq!(b.push_live(first), Push::Queued);
+        assert_eq!(
+            b.push_live(ade("task", "id", "agent", "x", &[1])),
+            Push::Overflow
+        );
+    }
+
+    #[test]
+    fn old_streams_must_not_wrap_an_offset() {
+        let first = delta("m", u64::MAX, "a", &[1]);
+        let mut b = ConnectionBudget::new(first.encoded_len() + 4, 1);
+        assert_eq!(b.push_live(first), Push::Queued);
+        assert_eq!(b.push_live(delta("m", 0, "b", &[1])), Push::Overflow);
+        assert_eq!(texts(&b), ["a"]);
     }
 
     #[test]
