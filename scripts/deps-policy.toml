@@ -28,7 +28,7 @@ direct = ["prost", "prost-types", "bytes", "prost-build", "protox"]
 
 [crates.iwork-domain]
 internal = []
-direct = ["ulid", "thiserror"]
+direct = ["ulid", "thiserror", "serde", "serde_json"]
 direct_dev = ["proptest"]
 deny_transitive = "normal_build_dev"
 

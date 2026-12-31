@@ -1,0 +1,145 @@
+use super::{FileRef, Id, Message, Time};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Queued,
+    Active,
+    Blocked,
+    Validating,
+    ReviewReady,
+    Failed,
+    Cancelling,
+    Cancelled,
+    Completed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wait {
+    Reply,
+    Children,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Start,
+    WaitReply,
+    WaitChildren,
+    Submit,
+    Fail,
+    Wake,
+    Rework,
+    Ready,
+    Complete,
+    Cancel,
+    Stopped,
+}
+
+/// 表外转换返回 None。等待原因和状态同时计算，避免遗留上一次的等待标志。
+pub fn transition(status: Status, action: Action) -> Option<(Status, Option<Wait>)> {
+    use Action::*;
+    use Status::*;
+    let state = match (status, action) {
+        (Queued, Start) => Active,
+        (Active | Queued | Validating, WaitReply) => return Some((Blocked, Some(Wait::Reply))),
+        (Active, WaitChildren) => return Some((Blocked, Some(Wait::Children))),
+        (Active, Submit) => Validating,
+        (Active, Fail) => Failed,
+        (Blocked | Failed | ReviewReady, Wake) | (Validating, Rework) => Queued,
+        (Validating, Ready) => ReviewReady,
+        (ReviewReady | Validating, Complete) => Completed,
+        (Queued | Active | Blocked | Validating | ReviewReady, Cancel) => Cancelling,
+        (Cancelling, Stopped) => Cancelled,
+        _ => return None,
+    };
+    Some((state, None))
+}
+
+impl Status {
+    pub fn ended(self) -> bool {
+        matches!(self, Self::Failed | Self::Cancelled | Self::Completed)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub path: String,
+    pub branch: String,
+    pub base: String,
+    pub target: String,
+    pub dirty_source: bool,
+    pub merged: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+    pub cached: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: Id,
+    pub project: Id,
+    pub root: Id,
+    pub parent: Id,
+    pub depth: u8,
+    pub title: String,
+    pub goal: String,
+    pub original: String,
+    pub background: String,
+    pub reason: String,
+    pub write_code: bool,
+    pub prerequisites: Vec<Id>,
+    pub vendor: Id,
+    pub model: String,
+    pub effort: String,
+    pub actual_model: String,
+    pub workspace: Workspace,
+    pub conversation: Id,
+    pub session: Id,
+    pub status: Status,
+    pub wait: Option<Wait>,
+    pub creator: String,
+    pub created: Time,
+    pub ended: Option<Time>,
+    pub queued_at: Time,
+    pub priority: bool,
+    pub failures: u8,
+    pub check_failures: u8,
+    pub reminded: bool,
+    pub error: String,
+    pub usage: Usage,
+    pub pending: Vec<Message>,
+    pub inflight: Vec<Message>,
+    pub delivery: Id,
+    pub delivered_to_parent: bool,
+    pub files: Vec<FileRef>,
+    pub linked: Id,
+    pub migrated: bool,
+    pub form: Id,
+    pub merging: bool,
+    pub attempt: Id,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivery {
+    pub id: Id,
+    pub task: Id,
+    pub number: u32,
+    pub conclusion: String,
+    pub revision: String,
+    pub changes: String,
+    pub checks: String,
+    pub verify: String,
+    pub remaining: String,
+    pub outcome: String,
+    pub created: Time,
+    pub files: Vec<FileRef>,
+    pub diff: Option<FileRef>,
+}

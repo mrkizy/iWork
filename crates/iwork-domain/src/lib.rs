@@ -27,3 +27,5 @@ pub mod turn;
 pub mod user_action;
 
 pub use error::DomainError;
+
+pub mod ade;
