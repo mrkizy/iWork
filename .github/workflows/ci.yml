@@ -128,7 +128,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev desktop-file-utils dpkg-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev desktop-file-utils dpkg-dev \
+            xvfb xauth xdotool openbox dbus-x11
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
         with:
@@ -149,6 +150,25 @@ jobs:
           python3 scripts/package-linux.py
           scripts/check-no-dev-trust.sh --artifacts \
             target/release/dist/linux/iwork/iwork-client target/release/dist/linux/iwork/iwork-daemon
+      - name: 真实发布目录的 500 节点和十万条历史界面基准（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m unittest discover -s client/tests/packaged -p 'test_*.py' -v
+          export IWORK_BENCH_FIXTURE="$RUNNER_TEMP/ade-fixture"
+          cargo bench --locked -p iwork-bench --bench ade
+          touch "$IWORK_BENCH_FIXTURE/.synthetic-fixture"
+          report="$RUNNER_TEMP/ade-frames"
+          xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- \
+            python3 client/tests/packaged/frames.py "$report" target/release/dist/linux/iwork "$IWORK_BENCH_FIXTURE"
+          {
+            echo '### 界面基准（Xvfb，0 个真实执行回合。并发性能仍需单独验收）'
+            echo '|动作|帧时 P50|帧时 P95|帧时 P99|最大帧时|操作至下一帧 P95|'
+            echo '|---|---:|---:|---:|---:|---:|'
+            jq -r '.results[] | [.test, .frames.p50, .frames.p95, .frames.p99, .frames.maximum, .shown.p95] | map(tostring) | join(" | ")' "$report/frames.json"
+            echo
+            echo '单位为毫秒。历史切换计至最新一行进入可视区后的下一帧。'
+            jq -r '.over[] | "- 超过参考值 " + .' "$report/frames.json"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: 发布包（macOS 形态 A：无证书，带清单）
         if: runner.os == 'macOS'
         run: |

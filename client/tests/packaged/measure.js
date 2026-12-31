@@ -20,6 +20,58 @@ const requireElement = css => {
   if (!elem || !elem.getClientRects().length) throw Error("没有可见的 "+css);
   return elem;
 };
+// 预置十万条历史。先关闭详情再重新打开，连同请求、渲染及定位最新行的时间一起计入。
+// 等最后一行位于可视区，再等下一次帧回调。记录全部帧间隔与每次切换用时。
+if (test === "history") {
+  let prior, started, rendered = false;
+  const visibleLast = () => {
+    const box = document.querySelector(".drawer .timeline");
+    if (!box) return false;
+    const {top, bottom} = box.getBoundingClientRect();
+    return [...box.querySelectorAll(".timeline-row")].some(row => {
+      if (!row.textContent.includes("第 99999 行历史数据")) return false;
+      const r = row.getBoundingClientRect();
+      return r.height > 0 && r.width > 0 && r.top < bottom && r.bottom > top;
+    });
+  };
+  function openHistory(date) {
+    if (results.stopped) return;
+    try {
+      if (document.visibilityState !== "visible") results.hidden++;
+      if (prior !== undefined) results.frames.push(date-prior);
+      prior = date;
+      results.duration = Date.now() - results.start;
+      if (started === undefined) {
+        started = performance.now();
+        requireElement('.tree-node[aria-label="核实报告第 0 节"]').click();
+        const tab = [...requireElement(".drawer .tabs").querySelectorAll("button")]
+          .find(el => el.textContent.trim() === "执行记录");
+        if (!tab) throw Error("没有执行记录入口");
+        tab.click();
+        results.actions.push(performance.now()-started);
+      } else if (rendered && visibleLast()) {
+        results.shown.push(performance.now()-started);
+        results.changed++;
+        requireElement('.drawer [aria-label="关闭详情"]').click();
+        if (results.changed === count) {
+          results.complete = true;
+          return;
+        }
+        started = undefined;
+        rendered = false;
+      } else {
+        rendered = visibleLast();
+        if (performance.now()-started > 10000) throw Error("最新一行未在十秒内显示");
+      }
+      requestAnimationFrame(openHistory);
+    } catch(e) {
+      results.error=String(e);
+      results.stopped=true;
+    }
+  }
+  requestAnimationFrame(openHistory);
+  return {visibility:results.visibility,screen:results.screen,focus:document.hasFocus()};
+}
 const zoom = () => {
   const container = requireElement(".zoom");
   const up = requireElement('.zoom [aria-label="放大"]');

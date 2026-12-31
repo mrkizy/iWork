@@ -141,3 +141,17 @@ python3 client/tests/packaged/stability.py "$RUN" "$TEST_REPOSITORY" > "$RUN/sna
 TEST_REPOSITORY 取本次使用的独立项目根目录。可在结束前后各取一份记录。停机、确认 WAL 已收起后加 --closed。脚本不会启动任务或运行仓库里的代码。它读取 uptime.csv 和专用库，对事件逐条检查序号并取摘要，检查数据库完整性与外键，验证所选仓库中每份已合入代码交付的版本都是当前 HEAD 的祖先，并列出每份交付涉及的文件。
 
 核对时要同时查看 8 小时的实际跨度、采样间隔、进程号和状态、窗口心跳、首末样本、首末 20 个样本的中位数和最后 20 个样本的平均 CPU。取 CPU 前先确认该时段没有任务运行。客户端 RSS 只覆盖原生进程。不能把提交个数直接当成独立开发任务数。还需复核对应任务的目标、实际代码、测试和交付，并将两个版本的长稳结果分开。
+
+## Linux 发布视图基准（T-1、T-13、AC19）
+
+在 Linux 的单独测试账号下使用上述由 ade 基准生成并标记的压力库。先生成发布目录。除了打包依赖外还需要 xvfb、xauth、xdotool、openbox、dbus-x11。
+
+```sh
+python3 -m unittest discover -s client/tests/packaged -p 'test_*.py' -v
+xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- \
+  python3 client/tests/packaged/frames.py "$RUN" target/release/dist/linux/iwork "$IWORK_BENCH_FIXTURE"
+```
+
+使用带身份检查的独立测试宿主。脚本先核对 500 个任务和 100,000 条历史，依次取空载、连续按钮缩放、反复打开详情并切换到执行记录、记录滚动和文字输入样本。每次切换记录从点节点开始，最后一行处于视口中且到达下一帧才结束。输入时间从脚本派送输入事件到下一帧回调。不会从测量值里扣掉空载开销。
+
+原始数组保存在 steps 下，frames.json 有最近秩分位数和超出参考阈值的清单。没有采满或不可见时基准报错。CI 在摘要列出分位数，在日志和摘要标出超限。只有真实运行时下全部指标达标才满足性能验收。不能把此项空载诊断当成 4、16 并发证明。
