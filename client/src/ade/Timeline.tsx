@@ -16,6 +16,8 @@ export function Timeline(p: { id: string }) {
   const [more, setMore] = createSignal(false);
   const [busy, work] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
+  // VirtualRows 在动画帧中读取该值。在组件内部拥有依赖，避免 JSX 在回调里临时创建计算。
+  const canPage = createMemo(() => more() && !failed());
   let before = 0;
   let request = 0;
 
@@ -113,7 +115,7 @@ export function Timeline(p: { id: string }) {
           firstIndex={first()}
           total={total()}
           ordinalOf={ordinal}
-          hasOlder={more() && !failed()}
+          hasOlder={canPage()}
           atTail={first() + keys().length === total()}
           onVisible={visible}
           onSeek={seek}

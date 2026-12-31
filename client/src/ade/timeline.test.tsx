@@ -31,11 +31,19 @@ function layout(box: HTMLElement) {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
     return height(this);
   });
+  let head: Element | null = null;
+  const offsets = new WeakMap<Element, number>();
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
-    let top = 0;
-    for (let node = this.previousElementSibling; node; node = node.previousElementSibling)
-      top += height(node as HTMLElement);
-    return top;
+    const first = box.querySelector("[data-vrow]");
+    if (head !== first || !offsets.has(this)) {
+      head = first;
+      let top = 0;
+      for (const node of box.children) {
+        offsets.set(node, top);
+        top += height(node as HTMLElement);
+      }
+    }
+    return offsets.get(this) ?? 0;
   });
   Object.defineProperties(box, {
     clientHeight: { value: 400 },
@@ -44,6 +52,7 @@ function layout(box: HTMLElement) {
 }
 
 it("T-13 A-4：十万条历史用游标往前取，每次只挂载窗口内的记录", async () => {
+  const warnings = vi.spyOn(console, "warn");
   const { call, view } = display(sample(1));
   call.mockImplementation(async (_, op, args) => {
     if (op !== "history") throw Error(op);
@@ -71,6 +80,7 @@ it("T-13 A-4：十万条历史用游标往前取，每次只挂载窗口内的�
   await screen.findByText("核实数据行 100000");
   expect(call).toHaveBeenCalledTimes(3);
   expect(view.container.querySelectorAll(".timeline-row").length).toBeLessThan(70);
+  expect(warnings.mock.calls.flat().join(" ")).not.toContain("will never be disposed");
 });
 
 it("T-13：订阅快照更新时忽略上次未完成的历史请求", async () => {
