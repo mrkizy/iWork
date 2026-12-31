@@ -7,10 +7,20 @@ struct Bridge {
     attempt: Id,
     addr: Address,
     stop: CancellationToken,
+    questions: tokio::sync::Mutex<()>,
 }
 
 impl Channel for Bridge {
     async fn signal(&self, signal: Signal) -> Result<Value> {
+        // 同一厂商会话串行处理并行提问。其余流式通知无需等待表单。
+        let _guard = if matches!(&signal, Signal::Question(_)) {
+            Some(tokio::select! {
+                lock=self.questions.lock()=>lock,
+                _=self.stop.cancelled()=>return Err(Fault::new(Code::Cancelled,"任务已取消")),
+            })
+        } else {
+            None
+        };
         let (reply, rx) = oneshot::channel();
         self.addr
             .post(Event::Signal {
@@ -133,6 +143,7 @@ impl Writer {
             attempt: attempt.clone(),
             addr: addr.clone(),
             stop: cancel.clone(),
+            questions: Default::default(),
         };
         self.runs.insert(
             task.clone(),
@@ -270,6 +281,7 @@ impl Writer {
 
     pub(super) fn finish(&mut self, task: &str, result: Result<()>) -> Result<()> {
         self.change(|e| {
+            e.close_form(task)?;
             if task == ORCHESTRATOR {
                 let id = std::mem::take(&mut e.board.reception.current);
                 if let Some(idea) = e.board.ideas.get_mut(&id) {
@@ -286,12 +298,6 @@ impl Writer {
             if e.task(task)?.status == Status::Cancelling {
                 return e.stopped(task);
             }
-            let form = std::mem::take(&mut e.change(task)?.form);
-            if let Some(l) = e.board.letters.get_mut(&form)
-                && l.state == LetterState::Pending
-            {
-                l.state = LetterState::Withdrawn
-            }
             match result {
                 Ok(()) => e.end_turn(task),
                 Err(f) => e.run_error(task, f.message),
@@ -300,8 +306,8 @@ impl Writer {
     }
 
     pub(super) fn question(&mut self, task: &str, form: Value, reply: Reply<Value>) -> Result<()> {
-        if task == ORCHESTRATOR || self.forms.contains_key(task) {
-            let _ = reply.send(Ok(json!({"action":"decline"})));
+        if self.forms.contains_key(task) {
+            let _ = reply.send(Err(Fault::conflict("该会话已有待答复表单")));
             return Ok(());
         }
         self.flush(task)?;
@@ -313,14 +319,23 @@ impl Writer {
                 .take(MAX_SUBJECT)
                 .collect();
             let key = e.insert_letter(task, Kind::Form, title, form, vec![], "runtime");
-            e.change(task)?.form = key;
+            *e.form(task)? = key;
             Ok(())
         })?;
         self.forms.insert(task.into(), reply);
         Ok(())
     }
     pub(super) fn resume_form(&mut self, task: &str) -> Result<()> {
-        let l = &self.board.letters[&self.board.tasks[task].form];
+        let key = if task == ORCHESTRATOR {
+            &self.board.reception.form
+        } else {
+            &self.board.tasks[task].form
+        };
+        let l = self
+            .board
+            .letters
+            .get(key)
+            .ok_or_else(|| Fault::internal("提问已丢失"))?;
         let a = l
             .answer
             .as_ref()
@@ -331,7 +346,7 @@ impl Writer {
             json!({"action":"accept","content":a.fields})
         };
         self.change(|e| {
-            e.change(task)?.form.clear();
+            e.form(task)?.clear();
             Ok(())
         })?;
         let reply = self

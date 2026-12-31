@@ -56,3 +56,23 @@ it("A-1：未纳管文件夹的错误详情保留一键初始化，修改路径�
   fireEvent.click(await screen.findByRole("button",{name:"初始化并添加"}));
   await waitFor(()=>expect(call.mock.calls.some(([,op,args])=>op==="init_project"&&args?.path==="/tmp/second")).toBe(true));
 });
+it("R-6 I-10：总入口厂商问题归入选择信，带标题的多选逐项原样返回",async()=>{
+  const b=sample(0);
+  b.letters.f={id:"f",task:"orchestrator",kind:"form",state:"pending",source:"runtime",title:"确认环境",created:1,answer:null,answered_at:null,files:[],
+    body:{message:"部署至哪些环境？",requestedSchema:{required:["zones"],properties:{
+      zones:{title:"环境",type:"array",items:{type:"string",anyOf:[{const:"local",title:"本机"},{const:"test",title:"测试机"}]}},
+      hold:{type:"boolean",title:"等候",default:true}
+    }}}};
+  const {call}=display(b);
+  click(/收件箱/);
+  fireEvent.change(screen.getByLabelText("按类型筛选"),{target:{value:"choice"}});
+  expect(screen.getByText("部署至哪些环境？")).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"查看任务树"})).not.toBeInTheDocument();
+  const option=screen.getByRole("option",{name:"测试机"}) as HTMLOptionElement;
+  option.selected=true;
+  fireEvent.change(option.parentElement!);
+  fireEvent.keyDown(document,{key:"Enter",ctrlKey:true});
+  await waitFor(()=>expect(call).toHaveBeenCalledWith("command","reply",expect.objectContaining({
+    id:"f",answer:expect.objectContaining({action:"accept",fields:{hold:true,zones:["test"]}}),
+  })));
+});

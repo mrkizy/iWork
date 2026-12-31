@@ -9,12 +9,17 @@ import { errorText,kinds,orderLetters,time,type Answer,type FormField,type Lette
 const states={pending:"待答复",answered:"已答复",withdrawn:"已撤回",unread:"未读",read:"已读"};
 const actions:Table<string>={yes:"同意",no:"不同意",accept:"通过",merge:"通过并合入",return:"退回",continue:"继续",abandon:"放弃",decline:"不回答"};
 
+function category(l:Letter){
+  if(l.kind!=="form")return l.kind;
+  const properties=Object.values(l.body.requestedSchema?.properties??{});
+  return properties.some(f=>f.type==="array"||f.enum||f.oneOf)?"choice":"confirm";
+}
 export function Inbox(){
   const v=useView();
   const [tab,setTab]=createSignal(v.board.letters[v.currentLetter()]?.state==="pending"||!v.currentLetter()?"pending":"all");
   const [filter,kind]=createSignal("all");
   const rows=createMemo(()=>Object.values(v.board.letters).filter(l=>
-    (tab()==="all"||tab()==="pending"&&l.state==="pending"||tab()==="notice"&&l.kind==="notice")&&(filter()==="all"||l.kind===filter())
+    (tab()==="all"||tab()==="pending"&&l.state==="pending"||tab()==="notice"&&l.kind==="notice")&&(filter()==="all"||category(l)===filter())
   ).sort(orderLetters));
   const current=createMemo(()=>rows().find(l=>l.id===v.currentLetter())??rows()[0]);
   function move(step:number){
@@ -55,17 +60,17 @@ export function Inbox(){
               const k=e.currentTarget.value;kind(k);if(k==="notice")setTab("all");v.selectLetter("");
             }}>
               <option value="all">所有类型</option>
-              <For each={Object.entries(kinds)}>{([id,name])=><option value={id}>{name}</option>}</For>
+              <For each={Object.entries(kinds).filter(([key])=>key!=="form")}>{([id,name])=><option value={id}>{name}</option>}</For>
             </select>
           </Show>
         </div>
         <div class="scroll list" role="listbox" aria-label="信件列表">
           <For each={rows()} fallback={<div class="list-empty">没有符合条件的信件</div>}>{l=>
             <button id={"letter-"+l.id} role="option" aria-selected={current()?.id===l.id} onClick={()=>v.selectLetter(l.id)}>
-              <span class="row"><span class="tag" data-kind={l.kind}>{kinds[l.kind]}</span><span class="sub">{states[l.state]}</span>
+              <span class="row"><span class="tag" data-kind={category(l)}>{kinds[category(l)]}</span><span class="sub">{states[l.state]}</span>
                 <span class="space"/><time>{time(l.created)}</time></span>
               <strong>{l.title}</strong>
-              <span class="sub clipped">{v.board.tasks[l.task]?.title}</span>
+              <span class="sub clipped">{v.board.tasks[l.task]?.title??"总入口"}</span>
             </button>
           }</For>
         </div>
@@ -89,7 +94,9 @@ function Answered(p:{l:Letter;answer:Answer}){
 
 function FormInput(p:{name:string;field:FormField;required:boolean;set:(value:unknown)=>void;value:unknown}){
   const f=()=>p.field;
-  const choices=()=>f().oneOf??f().enum?.map((value,i)=>({const:value,title:f().enumNames?.[i]??value}))??[];
+  const options=(schema?:FormField)=>schema?.oneOf??schema?.anyOf??schema?.enum?.map((value,i)=>({const:value,title:schema?.enumNames?.[i]??value}))??[];
+  const choices=()=>options(f());
+  const included=(s:string)=>Array.isArray(p.value)&&p.value.includes(s);
   return <Field name={(f().title||p.name)+(p.required?" *":"")} hint={f().description}>
     <Switch fallback={<input class="iw-input" value={String(p.value??"")} required={p.required} minLength={f().minLength} maxLength={f().maxLength}
       onInput={e=>p.set(e.currentTarget.value)}/>}>
@@ -101,7 +108,7 @@ function FormInput(p:{name:string;field:FormField;required:boolean;set:(value:un
         <input type="number" class="iw-input" step={f().type==="integer"?1:"any"} min={f().minimum} max={f().maximum} value={String(p.value??"")} onInput={e=>p.set(e.currentTarget.valueAsNumber)}/>
       </Match>
       <Match when={f().type==="array"}><select class="iw-select" multiple onChange={e=>p.set(Array.from(e.currentTarget.selectedOptions).map(o=>o.value))}>
-        <For each={f().items?.enum}>{s=><option value={s}>{s}</option>}</For>
+        <For each={options(f().items)}>{o=><option value={o.const} selected={included(o.const)}>{o.title}</option>}</For>
       </select></Match>
     </Switch>
   </Field>;
@@ -145,7 +152,7 @@ function LetterView(p:{id:string;after:()=>void}){
     if(e.isComposing||e.defaultPrevented||!l())return;
     const target=e.target as HTMLElement;
     if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){
-      if(can()){e.preventDefault();void submit()}return;
+      if(can()){e.preventDefault();void submit(kind()==="form"?"accept":action())}return;
     }
     if(e.key==="Escape"&&target===input){input.blur();return}
     if(e.ctrlKey||e.altKey||e.metaKey||target?.closest?.("input,textarea,select,[contenteditable]"))return;
@@ -176,14 +183,18 @@ function LetterView(p:{id:string;after:()=>void}){
     <div class="scroll">
       <div class="letter-body">
         <div class="row wrap">
-          <span class="tag" data-kind={kind()}>{kinds[kind()]}</span><span class="sub">{states[l().state]}</span>
+          <span class="tag" data-kind={category(l())}>{kinds[category(l())]}</span><span class="sub">{states[l().state]}</span>
           <time>{time(l().created)}</time><span class="space"/>
-          <Button variant="link" onClick={()=>v.tree(l().task)}><Icon name="branch"/>查看任务树</Button>
+          <Show when={task()} fallback={<Button variant="link" onClick={()=>v.navigate("home")}>查看总入口</Button>}>
+            <Button variant="link" onClick={()=>v.tree(l().task)}><Icon name="branch"/>查看任务树</Button>
+          </Show>
         </div>
         <h2>{l().title}</h2>
-        <div class="row wrap sub"><span>{v.projectName(task()?.project)}</span><span> / </span>
-          <button class="text-link" onClick={()=>v.tree(l().task,true)}>{task()?.title}</button>
-        </div>
+        <Show when={task()} fallback={<span class="sub">总入口 · 厂商提问</span>}>{t=>
+          <div class="row wrap sub"><span>{v.projectName(t().project)}</span><span> / </span>
+            <button class="text-link" onClick={()=>v.tree(l().task,true)}>{t().title}</button>
+          </div>
+        }</Show>
         <Show when={body().situation}><h3>现状</h3><Rich text={body().situation}/></Show>
         <Show when={body().question}><h3>请确认</h3><Rich text={body().question}/></Show>
         <Rich text={body().description||body().text}/>

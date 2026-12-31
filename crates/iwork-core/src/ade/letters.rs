@@ -88,7 +88,14 @@ pub fn validate_answer(letter: &Letter, answer: &Answer, code: bool) -> Result<(
             action == "accept" || action == "merge" && code || action == "return" && comment
         }
         Kind::Resume => matches!(action, "continue" | "abandon"),
-        Kind::Form => action == "decline" || action == "accept" && answer.fields.is_object(),
+        Kind::Form => match action {
+            "decline" => true,
+            "accept" => {
+                form::validate(&letter.body["requestedSchema"], &answer.fields)?;
+                true
+            }
+            _ => false,
+        },
         Kind::Notice => false,
     };
     if valid {
@@ -235,7 +242,15 @@ impl Edit<'_> {
             .ok_or_else(|| Fault::missing("找不到这封信"))?
             .clone();
         let id = &letter.task;
-        validate_answer(&letter, &answer, self.task(id)?.write_code)?;
+        let code = if letter.kind == Kind::Form {
+            if self.form(id)? != letter_id {
+                return Err(Fault::conflict("厂商提问已经失效"));
+            }
+            false
+        } else {
+            self.task(id)?.write_code
+        };
+        validate_answer(&letter, &answer, code)?;
         let mut effects = Effects::default();
         if letter.kind == Kind::Topics && !answer.selected.is_empty() {
             let tasks = self.topic_tasks(&letter, &answer)?;
@@ -248,9 +263,6 @@ impl Edit<'_> {
         current.answered_at = Some(self.now);
 
         if letter.kind == Kind::Form {
-            if self.task(id)?.form != letter_id {
-                return Err(Fault::conflict("厂商提问已经失效"));
-            }
             effects.form = Some(if answer.action == "decline" {
                 json!({"action":"decline"})
             } else {

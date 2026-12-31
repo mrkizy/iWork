@@ -187,7 +187,7 @@ export function Detail(p:{id:string;create:(seed:TaskSeed)=>void}){
         </div></Match>
         <Match when={tab()==="执行记录"}><Timeline id={p.id}/></Match>
       </Switch>
-      <Show when={(!finished()||retry())&&!t().merging&&!t().form}>
+      <Show when={(!finished()||retry())&&!t().merging}>
         <div class="detail-compose"><Composer placeholder="给任务插话，执行中的消息将在下一回合送达…" onSend={async(text,files)=>{
           const ok=await v.act("interrupt",{id:p.id,text,files});if(ok)select("执行记录");return ok;
         }}/></div>

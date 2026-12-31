@@ -281,14 +281,9 @@ impl Edit<'_> {
         for id in self.board.tasks.keys().cloned().collect::<Vec<_>>() {
             let t = self.task(&id)?;
             if t.status == Status::Active {
-                if !t.form.is_empty()
-                    && let Some(l) = self.board.letters.get_mut(&t.form.clone())
-                    && l.state == LetterState::Pending
-                {
-                    l.state = LetterState::Withdrawn;
-                }
+                self.close_form(&id)?;
                 let current = self.change(&id)?;
-                current.form.clear();
+
                 current.inflight.clear();
                 self.resume_letter(
                     &id,
@@ -296,6 +291,7 @@ impl Edit<'_> {
                 )?;
             }
         }
+        self.close_form(ORCHESTRATOR)?;
         if !self.board.reception.current.is_empty() {
             let id = std::mem::take(&mut self.board.reception.current);
             if let Some(idea) = self.board.ideas.get_mut(&id) {

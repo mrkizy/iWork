@@ -297,3 +297,88 @@ fn i3_recovery_is_idempotent_and_never_auto_replays_inflight() {
     e.reply(&letter, answer("continue")).unwrap();
     assert_eq!(e.task(&id).unwrap().pending.len(), 1);
 }
+
+#[test]
+fn r4_r6_invalid_vendor_form_never_spends_a_reply_or_a_slot() {
+    let mut b = board();
+    b.settings.parallel = 1;
+    let mut e = Edit::new(&mut b, 3, next);
+    let id = active(&mut e);
+    let second = spawn(&mut e, "");
+    let body = json!({"message":"给出尺寸","requestedSchema":{"type":"object","properties":{
+        "color":{"type":"string","oneOf":[{"const":"red","title":"红色"}]},
+        "size":{"type":"integer","minimum":1,"maximum":4},
+        "features":{"type":"array","items":{"enum":["A","B"]},"minItems":1,"maxItems":2},
+        "ok":{"type":"boolean"},
+        "name":{"type":"string","minLength":1,"maxLength":3}
+    },"required":["color","size","name","features","ok"]}});
+    let key = e.insert_letter(&id, Kind::Form, "给出尺寸".into(), body, vec![], "runtime");
+    e.change(&id).unwrap().form = key.clone();
+    let valid = json!({"color":"red","size":2,"features":["A","B"],"ok":false,"name":"示例"});
+    let mut reply = answer("accept");
+    for (k, v) in [
+        ("size", json!(0)),
+        ("size", json!(1.5)),
+        ("color", json!("blue")),
+        ("features", json!([])),
+        ("features", json!(["A", "A"])),
+        ("ok", json!("false")),
+        ("name", json!("")),
+        ("extra", json!(1)),
+    ] {
+        reply.fields = valid.clone();
+        reply.fields[k] = v;
+        assert!(
+            e.reply(&key, reply.clone()).is_err(),
+            "无效答案未被拦截 {k}"
+        );
+        assert_eq!(e.board.letters[&key].state, LetterState::Pending);
+    }
+    assert_eq!(
+        next_work(e.board, &BTreeSet::new()),
+        Some(Work::Run(second.clone()))
+    );
+    e.interject(&id, e.message("user", "补充", vec![])).unwrap();
+    assert_eq!(e.task(&id).unwrap().pending[0].text, "补充");
+    reply.fields = valid.clone();
+    let effect = e.reply(&key, reply.clone()).unwrap();
+    assert_eq!(effect.form.unwrap()["content"], valid);
+    assert!(e.reply(&key, reply).is_err());
+    assert!(next_work(e.board, &BTreeSet::from([second])).is_none());
+    assert_eq!(
+        next_work(e.board, &BTreeSet::new()),
+        Some(Work::ResumeForm(id))
+    );
+}
+
+#[test]
+fn r6_orchestrator_questions_are_bound_and_recovered_without_inventing_tasks() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 3, next);
+    let id = e.insert_letter(
+        ORCHESTRATOR,
+        Kind::Form,
+        "是否继续".into(),
+        json!({"requestedSchema":{"properties":{}}}),
+        vec![],
+        "runtime",
+    );
+    *e.form(ORCHESTRATOR).unwrap() = id.clone();
+    assert_eq!(
+        e.reply(&id, answer("decline")).unwrap().form.unwrap()["action"],
+        "decline"
+    );
+    let second = e.insert_letter(
+        ORCHESTRATOR,
+        Kind::Form,
+        "选择".into(),
+        json!({}),
+        vec![],
+        "runtime",
+    );
+    *e.form(ORCHESTRATOR).unwrap() = second.clone();
+    e.recover().unwrap();
+    assert_eq!(e.board.letters[&second].state, LetterState::Withdrawn);
+    assert_eq!(e.board.letters[&id].state, LetterState::Answered);
+    assert!(e.board.tasks.is_empty());
+}

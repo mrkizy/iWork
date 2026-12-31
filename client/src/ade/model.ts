@@ -36,7 +36,7 @@ export type Idea = {
 };
 export type Option = { name:string; effect:string; cost:string };
 export type Topic = { title:string; goal:string; background:string; write_code:boolean };
-export type FormField = {type:string;title?:string;description?:string;enum?:string[];enumNames?:string[];default?:unknown;oneOf?:{title:string;const:string}[];items?:FormField;minLength?:number;maxLength?:number;minimum?:number;maximum?:number};
+export type FormField = {type:string;title?:string;description?:string;enum?:string[];enumNames?:string[];default?:unknown;oneOf?:{title:string;const:string}[];anyOf?:{title:string;const:string}[];items?:FormField;minLength?:number;maxLength?:number;minimum?:number;maximum?:number};
 export type LetterBody = Partial<Delivery>&{
   situation?:string; question?:string; impact?:string; recommendation?:string; rationale?:string;
   options?:Option[]; description?:string; topics?:Topic[]; text?:string; failure?:string;

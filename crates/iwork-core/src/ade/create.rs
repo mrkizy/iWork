@@ -226,8 +226,8 @@ impl Edit<'_> {
             return Err(Fault::invalid("插话内容不能为空"));
         }
         let t = self.task(id)?;
-        if t.merging || !t.form.is_empty() {
-            return Err(Fault::conflict("请先完成当前合入或厂商提问"));
+        if t.merging {
+            return Err(Fault::conflict("请先完成当前合入"));
         }
         match t.status {
             Status::Queued | Status::Active => {}

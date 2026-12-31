@@ -137,6 +137,8 @@ pub struct Idea {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reception {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub form: Id,
     pub session: Id,
     pub vendor: Id,
     pub current: Id,

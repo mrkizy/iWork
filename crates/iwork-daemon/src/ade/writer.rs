@@ -340,6 +340,15 @@ impl Writer {
         if !self.detected {
             return Ok(());
         }
+        if self.forms.contains_key(ORCHESTRATOR)
+            && self
+                .board
+                .letters
+                .get(&self.board.reception.form)
+                .is_some_and(|l| l.state == LetterState::Answered)
+        {
+            self.resume_form(ORCHESTRATOR)?;
+        }
         if !self.runs.contains_key(ORCHESTRATOR) && !self.board.reception.queue.is_empty() {
             self.dispatch()?
         }
