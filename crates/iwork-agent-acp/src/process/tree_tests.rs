@@ -36,8 +36,8 @@ impl Drop for Fixture {
         for who in helpers {
             signal_member(who, libc::SIGKILL, None);
         }
-        // SAFETY: 根进程是这个夹具起的子进程，还没被回收，号不会是别人的
-        unsafe { libc::kill(self.process.pid() as Pid, libc::SIGKILL) };
+        // 个别用例会先从别处回收根进程，不能对保存下来的旧进程号直接发信号。
+        self.process.unix_tree().release_fixture();
     }
 }
 
@@ -517,6 +517,31 @@ async fn root_group_valid_until_wait_returns() {
 }
 
 /// 等的时候得到 `ECHILD`，但这个进程按身份还在（这里拿测试进程自己：它不是自己的子进程）：根组不作废。
+#[test]
+fn echild_without_identity_keeps_a_live_root() {
+    let me = std::process::id() as Pid;
+    let scope = std::sync::Mutex::new(super::scope::Scope::new(me, None, 1));
+    super::tree::wait_exit_no_reap(me, None, &scope);
+    assert!(scope.lock().unwrap().root_valid());
+}
+
+#[tokio::test]
+async fn echild_without_identity_after_fast_exit_is_reaped() {
+    let f = Fixture::start("exit 0");
+    f.process.exited().await;
+    let root = f.root();
+    // SAFETY: 这个夹具的子进程已经退出，由本测试取走其退出状态。
+    assert_eq!(
+        unsafe { libc::waitpid(root, std::ptr::null_mut(), 0) },
+        root
+    );
+    let tree = f.process.unix_tree().without_initial_identity();
+    assert!(!tree.signal_root(libc::SIGTERM).await);
+    assert!(tree.clear().await);
+    assert!(!tree.holds_child());
+    assert!(!tree.scope_copy().root_valid());
+}
+
 #[test]
 fn echild_with_live_root_keeps_scope() {
     let me = std::process::id() as Pid;

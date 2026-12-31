@@ -203,6 +203,30 @@ impl ProcessTree {
         lock(&self.child).is_some()
     }
 
+    #[cfg(test)]
+    pub fn without_initial_identity(&self) -> Self {
+        Self {
+            root_birth: None,
+            ..self.clone()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn release_fixture(&self) {
+        if lock(&self.child).is_some()
+            && let Some(birth) = self.root_birth
+        {
+            signal_member(
+                Ident {
+                    pid: self.root,
+                    birth,
+                },
+                libc::SIGKILL,
+                None,
+            );
+        }
+    }
+
     async fn gate(&self, step: GateStep) {
         #[cfg(test)]
         {
@@ -514,17 +538,7 @@ impl ProcessTree {
             // SAFETY: waitid 成功时 si_pid 有效；还没退出时为 0
             return unsafe { info.si_pid() } != 0;
         }
-        // ECHILD：被别处回收了。按身份看它还在不在
-        self.root_gone_by_identity()
-    }
-
-    /// 桥接这个进程按身份确实不在了（读不到出生时间，或者号上换了人）。
-    fn root_gone_by_identity(&self) -> bool {
-        match self.root_birth {
-            Some(birth) => scan::birth_of(self.root) != Some(birth),
-            // 起来时就没读到身份：没法确认它不在，当它还在
-            None => false,
-        }
+        reaped_elsewhere(&io::Error::last_os_error(), self.root, self.root_birth)
     }
 
     /// 当场回收桥接（同步，只在阻塞线程里调）：拿到了退出状态才让根组作废并返回 `true`；它还没退、或者回收失败而它按身份还在 → 句柄留着，
@@ -542,12 +556,12 @@ impl ProcessTree {
             }
             Ok(None) => false,
             Err(e) => {
-                if self.root_gone_by_identity() {
+                if reaped_elsewhere(&e, self.root, self.root_birth) {
                     *slot = None;
                     lock(&self.scope).mark_reaped();
                     true
                 } else {
-                    tracing::error!(root = self.root, error = %e, "回收桥接失败、它按身份还在：根组不作废，这次清理算没清成");
+                    tracing::error!(root = self.root, error = %e, "回收桥接失败，无法确认已退出，保留根组");
                     false
                 }
             }
@@ -606,6 +620,23 @@ fn ident(m: &Member) -> Option<Ident> {
     })
 }
 
+/// 根进程可能在接管前就已退出，扫描器不会为僵尸进程记录出生时间。
+/// 缺少身份不能说明它是否还在。这时只接受内核明确报告原进程号不存在。
+fn reaped_elsewhere(error: &io::Error, pid: Pid, original: Option<Birth>) -> bool {
+    if error.raw_os_error() != Some(libc::ECHILD) {
+        return false;
+    }
+    if let Some(original) = original
+        && let Some(current) = scan::birth_of(pid)
+    {
+        return current != original;
+    }
+    // SAFETY: getsid 只查询指定的进程号。其他错误不证明该进程已经不存在。
+    unsafe {
+        libc::getsid(pid) < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+}
+
 /// 不回收地等子进程退出，返回退出说明。等的时候得到 `ECHILD`（被别处回收了）：按身份看桥接还在不在，不在了才让
 /// 根组作废；还在就不作废，记一条错误（方案 5.4a「根组也有有效期」）。
 pub(super) fn wait_exit_no_reap(pid: Pid, birth: Option<Birth>, scope: &Mutex<Scope>) -> String {
@@ -635,8 +666,7 @@ pub(super) fn wait_exit_no_reap(pid: Pid, birth: Option<Birth>, scope: &Mutex<Sc
         match err.raw_os_error() {
             Some(libc::EINTR) => continue,
             Some(libc::ECHILD) => {
-                let alive = birth.is_some_and(|b| scan::birth_of(pid) == Some(b));
-                if alive {
+                if !reaped_elsewhere(&err, pid, birth) {
                     tracing::error!(pid, "等桥接退出时得到 ECHILD，但它按身份还在：根组不作废");
                     return "等待进程退出失败（ECHILD，进程还在）".into();
                 }
