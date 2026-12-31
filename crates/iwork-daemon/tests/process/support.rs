@@ -120,6 +120,7 @@ pub fn daemon_command(home: &Path, exe: &Path, args: &[&str]) -> Command {
         "XDG_DATA_HOME",
         "XDG_CONFIG_HOME",
         "IWORK_DATA_DIR",
+        "IWORK_WORK_ROOT",
         "IWORK_DEV_FAIL_AT",
         "IWORK_DEV_PAUSE_AT",
         "IWORK_DEV_RESUME_FILE",

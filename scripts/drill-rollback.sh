@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 紧急路径演练的 T04 段（T04 方案 7.3；T07 方案 S6、第 15 节第 8 步接在后面加规则集版本的核对）。
+# ADE 原位换版和停机演练。协议变化见 docs/decisions/0028-rollback-drill.md。
 #
 # 在临时目录里做，不碰本机的 iWork 数据与自启注册项：
-#   1. 起后台 A（开发构建的假工作：一个回合在跑）
-#   2. ShutdownDaemon{cancel_running:false} → 被拒（PRECONDITION_FAILED），带回合数
-#   3. ShutdownDaemon{cancel_running:true}  → 受理；后台走取消流程、以 0 退出
+#   1. 起后台 A
+#   2. 两种已废弃的 ShutdownDaemon 调用都应收到 UNAVAILABLE，后台保持运行
+#   3. 发送 SIGTERM，以 0 退出并写明原因
 #   4. 换成另一个构建 B（macOS 换签名标识重签，Linux 末尾追加字节：映像身份必变）
 #   5. 起 B → 状态 Ready，日志里就绪时的运行映像是 B
 # 每一步打印命令与观察；任何一步不符就以 1 退出。退出码：0 通过；1 不符；2 环境问题。
@@ -32,7 +32,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT
 
 export HOME="$WORK/home"
-unset XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME IWORK_DATA_DIR
+unset XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME IWORK_DATA_DIR IWORK_WORK_ROOT
 mkdir -p "$HOME"
 if [ "$(uname -s)" = Darwin ]; then DATA="$HOME/Library/Application Support/iWork"; else DATA="$HOME/.local/share/iwork"; fi
 RUN="$DATA/run"
@@ -58,31 +58,39 @@ wait_ready() { # <pid>
 }
 last_ready_image() { grep '后台服务就绪' "$DATA/logs/daemon.log" | tail -1 | jq -r '.fields.image'; }
 
-say "1. 装 A 并起 A（假工作：一个回合在跑）"
+say "1. 装 A 并起 A"
 variant "$BIN" "$APP/iwork-daemon" A
-IWORK_DEV_WORK="turns=1" "$APP/iwork-daemon" --dev-trust >/dev/null 2>"$WORK/a.err" &
+A_IMAGE="$(image_of "$APP/iwork-daemon")"
+"$APP/iwork-daemon" --dev-trust >/dev/null 2>"$WORK/a.err" &
 PID=$!
 wait_ready "$PID"
 echo "A pid $PID 就绪，运行映像 $(last_ready_image)"
 
-say "2. ShutdownDaemon{cancel_running:false}"
-set +e; OUT="$("$TOOL" --run-dir "$RUN" shutdown)"; RC=$?; set -e
-echo "${OUT}（退出码 ${RC}）"
-[ "$RC" = 1 ] || bad "应被拒"
-[ "$(echo "$OUT" | jq -r '.details.running_turns')" = 1 ] || bad "应带回合数 1"
-kill -0 "$PID" || bad "被拒后后台应还在"
+[ "$(last_ready_image)" = "$A_IMAGE" ] || bad "就绪的不是 A"
 
-say "3. ShutdownDaemon{cancel_running:true}"
-"$TOOL" --run-dir "$RUN" shutdown --cancel-running
+check_retired_command() {
+  local output code=0
+  output="$("$TOOL" --run-dir "$RUN" shutdown "$@")" || code=$?
+  printf 'shutdown %s 返回 %s（退出码 %s）\n' "$*" "$output" "$code"
+  [ "$code" = 1 ] || bad "废弃命令应被拒"
+  jq -e '.error == 7 and (.message | length > 0)' <<< "$output" >/dev/null || bad "应明确返回 UNAVAILABLE"
+  kill -0 "$PID" && [ "$(phase)" = '"Ready"' ] || bad "被拒后后台应仍就绪"
+}
+say "2. 检查普通与强制旧停机请求"
+check_retired_command
+check_retired_command --cancel-running
+
+say "3. 正常停止旧进程"
+kill -TERM "$PID"
 set +e; wait "$PID"; RC=$?; set -e; PID=""
 echo "A 退出码 ${RC}；状态 $(phase)"
-[ "$RC" = 0 ] || bad "用户退出应以 0 退出"
-grep -q 'dev work：cancel_all' "$DATA/logs/daemon.log" || bad "应走取消流程"
-[ "$(phase)" = '{"Exited":{"code":"Stopped","reason":"UserQuit","message":null}}' ] || bad "状态应是 Exited{UserQuit}"
+[ "$RC" = 0 ] || bad "正常停机应以 0 退出"
+[ "$(phase)" = '{"Exited":{"code":"Stopped","reason":"Signal","message":null}}' ] || bad "应注明因信号正常停止"
 
 say "4. 换成另一个构建 B"
 variant "$BIN" "$APP/iwork-daemon" B
 B_IMAGE="$(image_of "$APP/iwork-daemon")"
+[ "$A_IMAGE" != "$B_IMAGE" ] || bad "两套程序需要不同映像"
 echo "B 的映像 $B_IMAGE"
 
 say "5. 起 B"
@@ -91,6 +99,6 @@ PID=$!
 wait_ready "$PID"
 [ "$(last_ready_image)" = "$B_IMAGE" ] || bad "就绪的不是 B：$(last_ready_image)"
 echo "B pid $PID 就绪，运行映像 $(last_ready_image)"
-kill -TERM "$PID"; wait "$PID" || true; PID=""
+kill -TERM "$PID"; wait "$PID"; PID=""
 
 echo "drill-rollback: 通过"

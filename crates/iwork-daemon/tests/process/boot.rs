@@ -10,6 +10,40 @@ use crate::support::{Sandbox, code};
 
 const START: Duration = Duration::from_secs(20);
 
+/// AC10：旧版强制关闭也不能终止 ADE 后台，真实信号仍能正常停止进程。
+#[test]
+fn ac10_obsolete_shutdown_is_unavailable_and_cannot_stop_the_daemon() {
+    use iwork_proto::pb;
+    let sb = Sandbox::new();
+    let mut daemon = sb.spawn(&[], &[]);
+    sb.wait_ready(daemon.pid(), START);
+    for force in [false, true] {
+        match crate::support::shutdown_daemon(&sb, force).body {
+            Some(pb::response::Body::Error(error)) => {
+                assert_eq!(error.code, pb::ErrorCode::Unavailable as i32);
+                assert!(!error.message.is_empty());
+            }
+            _ => panic!("未明确拒绝已停用的命令"),
+        }
+        assert_eq!(sb.status().unwrap().phase, Phase::Ready);
+    }
+    crate::support::signal(daemon.pid(), libc::SIGTERM);
+    assert_eq!(
+        code(daemon.wait_exit(START)),
+        Some(0),
+        "{}",
+        daemon.stderr()
+    );
+    assert!(matches!(
+        sb.status().unwrap().phase,
+        Phase::Exited {
+            code: ExitCode::Stopped,
+            reason: Some(iwork_ipc::rendezvous::StopReason::Signal),
+            message: None,
+        }
+    ));
+}
+
 /// 起一次后台建库、用 SIGTERM 停掉，再把库里的协议主版本改成别的。
 pub fn make_mismatched_db(sb: &Sandbox) {
     let mut d = sb.spawn(&[], &[]);

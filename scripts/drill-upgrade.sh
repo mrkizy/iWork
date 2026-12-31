@@ -37,7 +37,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT
 
 export HOME="$WORK/home"
-unset XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME IWORK_DATA_DIR
+unset XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME IWORK_DATA_DIR IWORK_WORK_ROOT
 mkdir -p "$HOME"
 if [ "$(uname -s)" = Darwin ]; then DATA="$HOME/Library/Application Support/iWork"; else DATA="$HOME/.local/share/iwork"; fi
 RUN="$DATA/run"
