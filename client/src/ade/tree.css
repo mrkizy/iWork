@@ -48,3 +48,6 @@
 .timeline-row details pre {color:var(--tx2)}
 .timeline-row details summary {user-select:text}
 @media (max-width:1050px) {.drawer {width:100%}.drawer-top {padding:14px 16px}.detail-section,.timeline {padding:16px}}
+
+.timeline [data-vrow] {display:flow-root}
+.history-tools {display:flex;justify-content:center;padding:4px 20px;flex:none}

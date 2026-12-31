@@ -15,6 +15,7 @@ export function createView(io:Transport,notify:(s:string)=>void){
   const [board,set]=createStore<Board>(blank());
   const [page,show]=createSignal<Page>("home");
   const [diagnostic,setDiagnostic]=createSignal("");
+  const [generation,reloaded]=createSignal(0);
   const [ready,setReady]=createSignal(false);
   const [root,selectRoot]=createSignal("");
   const [detail,setDetail]=createSignal("");
@@ -48,7 +49,7 @@ export function createView(io:Transport,notify:(s:string)=>void){
       if(p.snapshotJson.length){
         set(reconcile(json<Board>(p.snapshotJson)));
         setTimeline(reconcile({}));
-        setReady(true);setDiagnostic("");
+        setReady(true);setDiagnostic("");reloaded(n=>n+1);
       }
       for(const change of p.changes){
         const key=change.collection,id=change.id;
@@ -87,6 +88,6 @@ export function createView(io:Transport,notify:(s:string)=>void){
   const openLink=(url:string)=>{void io.call("open","link",{url}).catch(message)};
   const providerFor=(t:Task)=>board.providers[t.vendor];
   return {board,page,navigate,projects,project,projectPage,projectName,selectProject,pending,providerName,providerFor,
-    ready,diagnostic,root,selectRoot,detail,openDetail,tree,target,currentLetter,selectLetter,inbox,focus,quickInput,
+    generation,ready,diagnostic,root,selectRoot,detail,openDetail,tree,target,currentLetter,selectLetter,inbox,focus,quickInput,
     dropped,drop,cloneStatus,setCloneStatus,timeline,activeArchive,setArchive,notify,message,openLink,patch,cmd,act,query,io};
 }

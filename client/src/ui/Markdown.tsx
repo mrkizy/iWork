@@ -6,7 +6,7 @@ import type { Nodes, Parents, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { createMemo, For, Match, Switch, type JSX } from "solid-js";
+import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import "./Markdown.css";
 
@@ -27,16 +27,28 @@ export function isExternalUrl(url: string): boolean {
 type OpenLink = (url: string) => void;
 
 export function Markdown(props: { text: string; onOpenLink: OpenLink; class?: string }) {
-  const tree = createMemo(() => parseMarkdown(props.text));
+  // 流式更新的常见短句不含语法、缩进、转义或自动链接。其他内容一律交给解析器。
+  const plain = () => /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ，。！？、：；（）“”]*$/u.test(props.text);
   return (
     <div class={`iw-md${props.class ? ` ${props.class}` : ""}`}>
-      <Children node={tree()} open={props.onOpenLink} />
+      <Show when={plain()} fallback={<Parsed text={props.text} open={props.onOpenLink} />}>
+        <p>{props.text}</p>
+      </Show>
     </div>
   );
 }
 
+function Parsed(props: { text: string; open: OpenLink }) {
+  const tree = createMemo(() => parseMarkdown(props.text));
+  return <Children node={tree()} open={props.open} />;
+}
+
 function Children(props: { node: Parents; open: OpenLink }) {
-  return <For each={props.node.children as RootContent[]}>{(child) => <Node node={child} open={props.open} />}</For>;
+  return (
+    <For each={props.node.children as RootContent[]}>
+      {(child) => <Node node={child} open={props.open} />}
+    </For>
+  );
 }
 
 function Link(props: { url: string; open: OpenLink; children: JSX.Element }) {

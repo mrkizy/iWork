@@ -22,6 +22,8 @@ export interface VirtualRowsProps {
   /** 可见行变了。`byUser`：这次变化来自用户自己滚动（滚轮、触摸、按键、拖滚动条），不是跳转、贴底这类程序滚动；
    *  Rust 据此作废等待中的锚点跳转（方案 2.9「跳转」第 3 条）。 */
   onVisible: (first: bigint, last: bigint, byUser: boolean) => void;
+  /** 拖动滚动条或按 Home/End 可能一次越过整个窗口，直接定位到占位区相应行。 */
+  onSeek?: (index: number) => void;
   onReachOldest: () => void;
   /** 变了就回到底部（时间线 reset：打开对话、重建、回到最新）。 */
   resetToken?: number;
@@ -54,7 +56,11 @@ export function VirtualRows(props: VirtualRowsProps) {
   const rowEls = () => [...box.querySelectorAll<HTMLElement>("[data-vrow]")];
 
   const boxes = (): RowBox[] =>
-    rowEls().map((el) => ({ ordinal: BigInt(el.dataset.ordinal ?? "0"), top: el.offsetTop, height: el.offsetHeight }));
+    rowEls().map((el) => ({
+      ordinal: BigInt(el.dataset.ordinal ?? "0"),
+      top: el.offsetTop,
+      height: el.offsetHeight,
+    }));
 
   const remember = () => {
     stick = isAtBottom(box.scrollTop, box.clientHeight, box.scrollHeight);
@@ -64,22 +70,50 @@ export function VirtualRows(props: VirtualRowsProps) {
 
   const report = () => {
     frame = 0;
+    if (!box.clientHeight) return;
     const unsentRows = unsent();
     const now = box.scrollHeight > box.clientHeight + 1 || unsentRows.above + unsentRows.below > 0;
     if (now !== overflow) {
       overflow = now;
       props.onOverflow?.(now);
     }
-    const range = visibleOrdinals(boxes(), box.scrollTop, box.clientHeight);
+    const measures = boxes();
+    const head = measures[0];
+    const tail = measures.at(-1);
+    if (!measures.some((row) => row.height > 0)) return;
+    if (
+      props.onSeek &&
+      head &&
+      tail &&
+      ((unsentRows.above && (box.scrollTop === 0 || box.scrollTop + box.clientHeight <= head.top)) ||
+        (unsentRows.below && box.scrollTop >= tail.top + tail.height))
+    ) {
+      const index =
+        box.scrollTop + box.clientHeight >= box.scrollHeight - 1
+          ? props.total - 1
+          : Math.floor(box.scrollTop / Math.max(1, avg()));
+      anchor = undefined;
+      reported = undefined;
+      props.onSeek(Math.min(props.total - 1, Math.max(0, index)));
+      return;
+    }
+    if (!anchor && !stick) remember();
+    const range = visibleOrdinals(measures, box.scrollTop, box.clientHeight);
     // 两件事分开判断（审查 5/F-2）：范围变了才报是去重；用户自己滚了就算范围没变也要报，Rust 靠它作废等待中的跳转
-    const changed = range !== undefined && (reported === undefined || range[0] !== reported[0] || range[1] !== reported[1]);
+    const changed =
+      range !== undefined && (reported === undefined || range[0] !== reported[0] || range[1] !== reported[1]);
     if (range && (changed || userInput)) {
       reported = range;
       props.onVisible(range[0], range[1], userInput);
     }
     userInput = false;
     const oldest = props.keys[0];
-    if (props.hasOlder && props.firstIndex === 0 && oldest !== undefined && box.scrollTop < box.clientHeight) {
+    if (
+      props.hasOlder &&
+      props.firstIndex === 0 &&
+      oldest !== undefined &&
+      box.scrollTop < box.clientHeight
+    ) {
       const o = props.ordinalOf(oldest);
       if (askedOlderAt !== o) {
         askedOlderAt = o;
@@ -110,8 +144,11 @@ export function VirtualRows(props: VirtualRowsProps) {
       const el = e.target as HTMLElement;
       heights.set(BigInt(el.dataset.ordinal ?? "0"), el.offsetHeight);
     }
+    // 只以近期行高估算远处的占位，避免滚动一次就遍历全部旧消息。
+    while (heights.size > 512) heights.delete(heights.keys().next().value!);
     setAvg(averageHeight(heights.values(), props.estimate ?? DEFAULT_ESTIMATE));
     restore();
+    if (frame === 0) frame = requestAnimationFrame(report);
   });
 
   // 行变了以后：贴底，或把锚点行放回原来的屏幕位置。
@@ -169,7 +206,7 @@ export function VirtualRows(props: VirtualRowsProps) {
 
   onMount(() => {
     box.scrollTop = box.scrollHeight;
-    frame = requestAnimationFrame(report);
+    if (frame === 0) frame = requestAnimationFrame(report);
   });
   onCleanup(() => {
     measure.disconnect();

@@ -1,11 +1,12 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createSignal, onCleanup, onMount } from "solid-js";
 import { Button,IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ConfirmDialog } from "../ui/Dialog";
 import { useView,type View } from "./controller";
+import { Timeline } from "./Timeline";
 import { Changes,Evidence } from "./Evidence";
 import { TaskModel,type TaskSeed } from "./TaskForm";
-import { Composer,Empty,Files,Notice,StatusPill,TimelineRow,followBottom } from "./Common";
+import { Composer,Empty,Files,Notice,StatusPill } from "./Common";
 import { ended,kinds,orderLetters,time,units,type FileRef,type History,type Message,type Task } from "./model";
 
 const roleNames:Record<string,string>={user:"你",system:"iWork",agent:"执行记录",assistant:"执行记录",thought:"思考",tool:"工具",error:"错误"};
@@ -39,41 +40,6 @@ async function saveHistory(v:View,id:string){
     const saved=await v.io.call("save","history",{name:title.replace(/[\\/:*?"<>|]/g,"-")+".md",text:lines.join("\n\n")});
     if(saved)v.notify("记录已导出");
   }catch(e){v.message(e)}
-}
-
-function Timeline(p:{id:string}){
-  const v=useView();
-  let box!:HTMLDivElement;
-  const [history,setHistory]=createSignal<Message[]>([]);
-  const [more,setMore]=createSignal(false);
-  const [busy,work]=createSignal(false);
-  let before=0;
-  let live=true;
-  const rows=createMemo(()=>{
-    const messages=new Map(history().map(m=>[m.id,m]));
-    for(const m of Object.values(v.timeline))if(m.task===p.id)messages.set(m.id,m);
-    return [...messages.values()];
-  });
-  async function load(){
-    if(busy())return;
-    work(true);
-    try{
-      const page=await v.query<History>("history",{id:p.id,before});
-      if(!live)return;
-      const height=box.scrollHeight,top=box.scrollTop,older=before>0;
-      setHistory(v=>[...page.items.map(r=>r.message),...v]);
-      setMore(page.more);before=page.items[0]?.seq||0;
-      if(older)queueMicrotask(()=>{if(live)box.scrollTop=box.scrollHeight-height+top});
-    }catch(e){v.message(e)}finally{work(false)}
-  }
-  followBottom(()=>box,()=>[rows().length,rows().at(-1)?.text]);
-  onMount(()=>void load());
-  createEffect(on(v.ready,connected=>{if(connected){before=0;setHistory([]);void load()}},{defer:true}));
-  onCleanup(()=>{live=false});
-  return <div class="scroll timeline" ref={box}>
-    <Show when={more()}><Button variant="link" disabled={busy()} onClick={load}>加载更早记录</Button></Show>
-    <For each={rows()} fallback={<Empty title={busy()?"正在读取…":"暂无执行记录"}/>}>{m=><TimelineRow m={m}/>}</For>
-  </div>;
 }
 
 function Meta(p:{task:Task}){
