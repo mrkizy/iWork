@@ -374,3 +374,69 @@ fn o7_home_markdown_keeps_message_boundaries_across_tools_and_reopen() {
         format!("先看任务。\n\n{table}\n\n以上。\n\n完毕。")
     );
 }
+
+#[tokio::test]
+async fn t13_a4_interjections_follow_visible_output_even_after_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    w.change(|e| {
+        e.board.tasks.insert(
+            "a".into(),
+            Task {
+                id: "a".into(),
+                root: "a".into(),
+                status: Status::Active,
+                ..Default::default()
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+    w.signal("a", "one", message_chunk("开始", "", "m1"))
+        .unwrap();
+    w.signal("a", "one", Signal::Tool("工具运行中".into()))
+        .unwrap();
+    w.signal("b", "two", message_chunk("无关", "", "m2"))
+        .unwrap();
+    for stream in w.streams.values_mut().flatten() {
+        stream.checkpointed = Instant::now() - Duration::from_secs(1);
+    }
+    w.checkpoints().unwrap();
+    let insert = |w: &mut Writer, key: &str, text: &str| {
+        w.transact(key, "user", |e| {
+            e.interject("a", e.message("user", text, vec![]))?;
+            Ok(Value::Null)
+        })
+    };
+    assert!(insert(&mut w, "reject", "  ").is_err());
+    assert_eq!(w.db.checkpoints().unwrap().len(), 3);
+    insert(&mut w, "p", "插话甲").unwrap();
+    insert(&mut w, "p", "插话甲").unwrap();
+    insert(&mut w, "q", "插话乙").unwrap();
+    let texts = |w: &Writer| {
+        w.db.history("a", 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|(_, row)| row.message.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&w), ["开始", "工具运行中", "插话甲", "插话乙"]);
+    assert_eq!(w.db.checkpoints().unwrap().len(), 1);
+    assert_eq!(w.db.checkpoints().unwrap()[0].task, "b");
+    w.signal("a", "one", message_chunk("接着执行", "", "m1"))
+        .unwrap();
+    w.change(|e| e.system("a", "答复")).unwrap();
+    w.flush("a").unwrap();
+    w.flush("b").unwrap();
+    drop(w);
+    let mut reopened = open(&dir);
+    reopened.recover().unwrap();
+    assert_eq!(
+        texts(&reopened),
+        ["开始", "工具运行中", "插话甲", "插话乙", "接着执行", "答复"]
+    );
+    assert_eq!(reopened.board.tasks["a"].pending.len(), 3);
+    assert_eq!(reopened.db.history("b", 0, 5).unwrap().len(), 1);
+    assert!(reopened.db.checkpoints().unwrap().is_empty());
+}

@@ -54,7 +54,8 @@ impl Writer {
         Ok(())
     }
     pub(super) fn flush(&mut self, task: &str) -> Result<()> {
-        let Some(outputs) = self.streams.get(task) else {
+        // 显式封存的输出本身就是本次完整记录，不再作为较早的缓冲重复追加。
+        let Some(outputs) = self.streams.remove(task) else {
             return Ok(());
         };
         let records: Vec<_> = outputs.iter().map(|s| s.record.clone()).collect();
@@ -67,7 +68,7 @@ impl Writer {
                 reply.push_str(&s.record.message.text);
             }
         }
-        self.change(|e| {
+        let result = self.change(|e| {
             if !reply.is_empty()
                 && let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current)
             {
@@ -75,9 +76,11 @@ impl Writer {
             }
             e.records.extend(records);
             Ok(())
-        })?;
-        self.streams.remove(task);
-        Ok(())
+        });
+        if result.is_err() {
+            self.streams.insert(task.into(), outputs);
+        }
+        result
     }
     fn append(
         &mut self,

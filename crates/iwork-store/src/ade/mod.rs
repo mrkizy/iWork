@@ -101,9 +101,11 @@ impl TaskStore {
         Ok(())
     }
     pub fn checkpoints(&self) -> Result<Vec<Record>> {
+        // 单写线程按首次出现的顺序插入。后续 UPSERT 只更新正文，保留 rowid。
+        // 同一毫秒的记录或系统时间回拨时，按时间与随机编号排序会破坏这一顺序。
         let mut stmt = self
             .db
-            .prepare("SELECT task,id,role,body,at FROM ade_checkpoints ORDER BY at,id")
+            .prepare("SELECT task,id,role,body,at FROM ade_checkpoints ORDER BY rowid")
             .map_err(DatabaseError::from)?;
         let records = stmt
             .query_map([], |row| {

@@ -354,3 +354,37 @@ fn a4_legacy_untitled_uses_the_original_display_title_including_private_names() 
     assert_eq!(b.tasks["done"].title, "对话标题");
     assert_eq!(b.archives["dm"].title, "old");
 }
+
+#[test]
+fn t13_checkpoint_order_matches_first_output_even_when_timestamps_tie() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(root.path().into());
+    let db = TaskStore::open(&dir, 5, "a").unwrap();
+    for (id, text, at) in [
+        ("z", "先", 31),
+        ("a", "次", 31),
+        ("b", "再", 29),
+        ("z", "先写完", 31),
+    ] {
+        db.checkpoint(&Record {
+            task: "t".into(),
+            message: Message {
+                id: id.into(),
+                at,
+                role: "agent".into(),
+                text: text.into(),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    }
+    drop(db);
+    let db = TaskStore::open(&dir, 6, "a").unwrap();
+    let texts: Vec<_> = db
+        .checkpoints()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.message.text)
+        .collect();
+    assert_eq!(texts, ["先写完", "次", "再"]);
+}

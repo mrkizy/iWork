@@ -32,7 +32,22 @@ impl Writer {
         let mut edit = Edit::new(&mut next, now(), id);
         let answer = mutate(&mut edit)?;
         let at = edit.now;
-        let records = edit.records;
+        let mut records = edit.records;
+        // 用户插话和外部答复到达时，先前已经显示的正文也必须排在它们前面。
+        // 按任务纳入同一事务。事务提交前仍可用原缓冲重试。
+        let mut earlier = Vec::new();
+        let mut sealed = BTreeSet::new();
+        for record in &records {
+            if let Some(outputs) = self.streams.get(&record.task)
+                && sealed.insert(record.task.clone())
+            {
+                earlier.extend(outputs.iter().map(|s| s.record.clone()));
+            }
+        }
+        if !earlier.is_empty() {
+            earlier.append(&mut records);
+            records = earlier;
+        }
         let receipt = self.db.commit(Commit {
             key,
             actor,
@@ -42,6 +57,9 @@ impl Writer {
             current: &next,
             records: &records,
         })?;
+        for task in sealed {
+            self.streams.remove(&task);
+        }
         let notify = next
             .letters
             .iter()
