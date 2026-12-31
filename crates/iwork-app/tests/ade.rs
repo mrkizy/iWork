@@ -403,3 +403,80 @@ fn v4_migrated_task_can_choose_a_vendor_only_until_the_first_new_turn() {
     .unwrap();
     assert_eq!(a.edit.task("open").unwrap().model, "example");
 }
+
+#[test]
+fn o6_o7_waiting_query_counts_open_questions_with_no_letter_details_or_notifications() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 12, new_id);
+    let tasks = [
+        ("form", Status::Active, None),
+        ("running", Status::Active, None),
+        ("reply", Status::Blocked, Some(Wait::Reply)),
+        ("children", Status::Blocked, Some(Wait::Children)),
+        ("review", Status::ReviewReady, None),
+        ("notice", Status::Active, None),
+        ("answered", Status::Active, None),
+    ];
+    for (id, status, wait) in tasks {
+        e.board.tasks.insert(
+            id.into(),
+            Task {
+                id: id.into(),
+                project: "A".into(),
+                status,
+                wait,
+                ..Default::default()
+            },
+        );
+        if id == "children" {
+            continue;
+        }
+        let kind = match id {
+            "form" => Kind::Form,
+            "review" => Kind::Review,
+            "notice" => Kind::Notice,
+            _ => Kind::Confirm,
+        };
+        let letter = e.insert_letter(
+            id,
+            kind,
+            "private title".into(),
+            json!({"text":"private body"}),
+            vec![],
+            "runtime",
+        );
+        if id == "form" {
+            e.change(id).unwrap().form = letter.clone();
+        }
+        if id == "answered" {
+            e.board.letters.get_mut(&letter).unwrap().state = LetterState::Answered;
+        }
+    }
+    let pending = index(e.board, &json!({"status":"waiting_reply"}));
+    assert_eq!(
+        pending
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["form", "reply", "review", "running"]
+    );
+    assert!(
+        pending
+            .iter()
+            .all(|v| v.as_object().unwrap().len() == 6 && !v.to_string().contains("private"))
+    );
+    assert_eq!(pending[2]["status"], "review_ready");
+    let children = index(e.board, &json!({"status":"waiting_children"}));
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["id"], "children");
+    assert_eq!(index(e.board, &json!({"status":"blocked"})).len(), 2);
+    assert_eq!(index(e.board, &json!({"status":"active"})).len(), 4);
+    assert_eq!(
+        index(e.board, &json!({"keyword":"form"}))[0]["status"],
+        "waiting_reply"
+    );
+    assert_eq!(
+        index(e.board, &json!({"keyword":"running"}))[0]["status"],
+        "active_pending"
+    );
+}

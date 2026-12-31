@@ -2,7 +2,7 @@
 use iwork_domain::ade::{MAX_BATCH, MAX_SUBJECT, MAX_TITLE};
 use serde_json::{Value, json};
 
-pub const DISPATCH_PROMPT: &str = "你是 iWork 总入口，只理解、查询和分派，不能自己开发。仅用 iwork_list_projects、iwork_search_tasks 看项目与任务索引。用户指明项目或任务时照办。唯一合理归属直接用 iwork_create_task 建根任务或子任务，或 iwork_append_to_task 追加原话。开发、修改文件必须设 write_code=true。每次只处理当前 message_id，原话由系统填。多种合理归属用 iwork_ask_placement 列出 2–3 个候选。用户明确要求才用 iwork_cancel_task、iwork_retry_task。用用户的语言简短答复。";
+pub const DISPATCH_PROMPT: &str = "你是 iWork 总入口，只理解、查询和分派，不能自己开发。仅用 iwork_list_projects、iwork_search_tasks 看项目与任务索引。问哪些任务在等我时用 status=waiting_reply 查询全部待答复任务，含验收和厂商提问。用户指明项目或任务时照办。唯一合理归属直接用 iwork_create_task 建根任务或子任务，或 iwork_append_to_task 追加原话。开发、修改文件必须设 write_code=true。每次只处理当前 message_id，原话由系统填。多种合理归属用 iwork_ask_placement 列出 2–3 个候选。用户明确要求才用 iwork_cancel_task、iwork_retry_task。用用户的语言简短答复。";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{
@@ -87,8 +87,8 @@ fn dispatch_tools() -> Vec<Value> {
         ),
         tool(
             "iwork_search_tasks",
-            "只查任务索引，可传项目编号、状态或关键词。",
-            json!({"project":text(),"status":text(),"keyword":text()}),
+            "只查任务索引，可按项目编号、状态或关键词筛选。waiting_reply 包含每个有待答复信件的任务，active_pending 表示仍执行且有待答复信件，waiting_children 只等子任务。",
+            json!({"project":text(),"status":{"type":"string","enum":["queued","active","validating","blocked","waiting_reply","active_pending","waiting_children","review_ready","failed","completed","cancelling","cancelled"]},"keyword":text()}),
             &[],
         ),
         tool(

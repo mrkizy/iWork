@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 pub(super) fn summary(t: &Task) -> Value {
     json!({"id":t.id,"project":t.project,"parent":t.parent,"title":t.title,
@@ -21,19 +22,46 @@ pub fn index(b: &Board, filters: &Value) -> Vec<Value> {
     let project = optional(filters, "project");
     let status = optional(filters, "status");
     let keyword = optional(filters, "keyword").to_lowercase();
+    let awaiting: BTreeSet<_> = b
+        .letters
+        .values()
+        .filter(|l| l.state == LetterState::Pending)
+        .map(|l| &l.task)
+        .collect();
     b.tasks
         .values()
         .filter(|t| {
             b.projects.get(&t.project).is_some_and(|p| !p.removed)
                 && (project.is_empty() || t.project == project)
         })
-        .map(summary)
+        .filter_map(|t| {
+            let mut entry = summary(t);
+            let pending = awaiting.contains(&t.id);
+            let original = entry["status"] == status;
+            // 只细分索引中的状态，绝不把信件或用户答复交给跨项目会话。
+            match t.status {
+                Status::Active if pending && !t.form.is_empty() => {
+                    entry["status"] = "waiting_reply".into()
+                }
+                Status::Active if pending => entry["status"] = "active_pending".into(),
+                Status::Blocked if pending => entry["status"] = "waiting_reply".into(),
+                Status::Blocked if t.wait == Some(Wait::Children) => {
+                    entry["status"] = "waiting_children".into()
+                }
+                _ => {}
+            }
+            let matched = match status {
+                "" => true,
+                "waiting_reply" => pending,
+                _ => original || entry["status"] == status,
+            };
+            matched.then_some(entry)
+        })
         .filter(|v| {
-            (status.is_empty() || v["status"] == status)
-                && (keyword.is_empty()
-                    || ["id", "title", "goal"]
-                        .iter()
-                        .any(|k| optional(v, k).to_lowercase().contains(&keyword)))
+            keyword.is_empty()
+                || ["id", "title", "goal"]
+                    .iter()
+                    .any(|k| optional(v, k).to_lowercase().contains(&keyword))
         })
         .collect()
 }
