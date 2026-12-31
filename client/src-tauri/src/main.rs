@@ -3,6 +3,8 @@
 mod clipboard;
 mod dock;
 mod native;
+#[cfg(any(target_os = "linux", test))]
+mod rendering;
 
 use iwork_client_core::ade::{Desktop, Result, fault};
 use prost::Message;
@@ -209,7 +211,9 @@ fn main() {
         .manage(Desktop::default())
         .invoke_handler(tauri::generate_handler![attach, upload, ui_intent])
         .setup(|app| {
-            main_window(app).build()?;
+            let _window = main_window(app).build()?;
+            #[cfg(target_os = "linux")]
+            rendering::configure(&_window);
             Ok(())
         })
         .on_window_event(|w, event| match event {

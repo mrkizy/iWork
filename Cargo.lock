@@ -2716,6 +2716,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tokio",
  "tracing",
+ "webkit2gtk",
 ]
 
 [[package]]

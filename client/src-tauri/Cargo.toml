@@ -24,6 +24,8 @@ tracing.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # 与 Tauri、rfd 共用一个 GTK 3。仅在系统粘贴事件里补取 WebKitGTK 没有交付的文件。
 gtk.workspace = true
+# 与 Tauri 共用 WebKitGTK，仅调整没有图形设备的本地桌面。
+webkit2gtk.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Dock 角标与跳动、退出菜单的 Option 替换项（T09 方案 2.8、Q16）
