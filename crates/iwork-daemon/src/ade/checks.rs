@@ -1,8 +1,8 @@
 //! 同一任务的命令串行执行，所有命令共享一个截止时间。停止会清理整个进程组。
 use super::*;
 use std::process::Stdio;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdin, Command};
 
 const OUTPUT: usize = 32 * 1024;
 pub(super) struct Report {
@@ -33,6 +33,52 @@ async fn read_tail(mut stream: impl AsyncRead + Unpin) -> Result<String> {
     Ok(format!("{prefix}{}", String::from_utf8_lossy(&out)))
 }
 
+/// 先拦住检查进程，直到进程组外的观察者就绪。后台崩溃会让观察者收到 EOF。
+/// 观察者使用独立进程组，避免它自己在清理其他成员之前被同一信号中断。
+async fn guarded_command(dir: &Path, cmd: &str) -> Result<(Child, Child, ChildStdin)> {
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"read -r go || exit 125; exec /bin/sh -c "$1" </dev/null"#,
+            "iwork-run",
+            cmd,
+        ])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(error)?;
+    let pid = child
+        .id()
+        .ok_or_else(|| Fault::internal("检查进程已结束"))?;
+    // 唯一的写端由调用方持有。主动结束时写入 done，任务异常丢弃时靠关闭管道清理。
+    let mut guard = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"read -r done || kill -KILL "-$1""#,
+            "iwork-watch",
+            &pid.to_string(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(error)?;
+    let life = guard.stdin.take().expect("存活管道");
+    child
+        .stdin
+        .take()
+        .expect("启动管道")
+        .write_all(b"go\n")
+        .await
+        .map_err(error)?;
+    Ok((child, guard, life))
+}
+
 async fn commands(
     dir: &Path,
     list: &[String],
@@ -48,17 +94,7 @@ async fn commands(
         if stop.is_cancelled() {
             return Err(Fault::new(Code::Cancelled, "已停止检查"));
         }
-        let mut child = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(cmd)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(error)?;
+        let (mut child, mut guard, mut life) = guarded_command(dir, cmd).await?;
         let pid = child
             .id()
             .ok_or_else(|| Fault::internal("检查进程已结束"))?;
@@ -66,6 +102,7 @@ async fn commands(
         let stderr = child.stderr.take().expect("管道");
         let result = tokio::select! {
             r=async{tokio::join!(child.wait(),read_tail(stdout),read_tail(stderr))}=>Ok(r),
+            _=guard.wait()=>Err(Fault::internal("检查的存活管道意外关闭")),
             _=stop.cancelled()=>Err(Fault::new(Code::Cancelled,"已停止检查")),
             _=tokio::time::sleep_until(deadline)=>Err(Fault::unavailable("检查超过总时限，已停止")),
         };
@@ -79,9 +116,15 @@ async fn commands(
                     return Err(error(std::io::Error::last_os_error()));
                 }
                 child.wait().await.map_err(error)?;
+                drop(life);
+                guard.wait().await.map_err(error)?;
                 return Err(fault);
             }
         };
+        life.write_all(b"done\n").await.map_err(error)?;
+        if !guard.wait().await.map_err(error)?.success() {
+            return Err(Fault::internal("检查进程组未正常退出"));
+        }
         let status = status.map_err(error)?;
         output.push_str(&format!("$ {cmd}\n{}{}\n{status}\n", out?, err?));
         if output.len() > OUTPUT * 3 {
@@ -276,6 +319,51 @@ mod tests {
                 .unwrap_err()
                 .code,
             Code::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn t7_ac10_losing_the_daemon_kills_the_check_group() {
+        const MARKER: &str = "IWORK_TEST_LOSE_CHECK_PARENT";
+        if let Some(root) = std::env::var_os(MARKER) {
+            let command = "echo ready > started; i=0; while [ ! -f proceed ] && [ $i -lt 400 ]; do sleep 0.03; i=$((i+1)); done; if [ -f proceed ]; then touch duplicated; fi";
+            commands(
+                Path::new(&root),
+                &[command.to_string()],
+                &CancellationToken::new(),
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut host = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ade::checks::tests::t7_ac10_losing_the_daemon_kills_the_check_group",
+            ])
+            .env(MARKER, dir)
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !dir.join("started").exists() {
+                assert!(host.try_wait().unwrap().is_none());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        host.kill().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        std::fs::write(dir.join("proceed"), b"").unwrap();
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        assert!(
+            !dir.join("duplicated").exists(),
+            "后台已经退出，检查命令仍在执行"
         );
     }
 }
