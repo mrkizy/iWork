@@ -118,11 +118,21 @@ def choose(file):
     click("添加附件")
     wait(lambda: focus() == "Open File", "文件选择窗口")
     key("key", "ctrl+l")
+    # GTK 对话框出现后，路径输入框可能还没获得焦点，直接打字会漏掉开头的斜杠。
+    entry = wait(
+        lambda: at.findDescendant(
+            at.Registry.getDesktop(0),
+            lambda o: o.getRoleName() == "text" and o.getState().contains(at.STATE_FOCUSED),
+        ),
+        "路径输入框",
+    )
+    key("key", "ctrl+a")
     key("type", "--delay", "19", str(file))
+    wait(lambda: entry.queryText().getText(0, -1) == str(file), "选择路径不符")
     time.sleep(0.55)
     screenshot("picker-" + file.stem)
     key("key", "Return")
-    time.sleep(1.5)
+    time.sleep(0.65)
     if focus() == "Open File":
         key("key", "Return")
     wait(lambda: focus() == "iWork", "关闭文件选择窗口")
@@ -215,6 +225,17 @@ def clipboard():
 
 
 def bounds():
+    def has_size_error(o):
+        expected = "单个附件不能超过 20 MB"
+        if expected in (o.name or ""):
+            return True
+        if o.getRoleName() != "section":
+            return False
+        try:
+            return expected in o.queryText().getText(0, -1)
+        except NotImplementedError:
+            return False
+
     for n in [LIMIT, LIMIT + 1]:
         path = WORK / f"size-{n}.dat"
         with path.open("wb") as stream:
@@ -224,6 +245,10 @@ def bounds():
             check_file(path)
             screenshot("size-ok")
         else:
+            wait(
+                lambda: at.findDescendant(at.Registry.getDesktop(0), has_size_error),
+                "没有超限提示",
+            )
             screenshot("size-over")
             if find(path.name + " 20.0 MB") or any(
                 t.stat().st_size > LIMIT for t in (ROOT / "data/attachments/sha256").glob("*/*")
