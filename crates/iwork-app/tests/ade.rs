@@ -492,3 +492,44 @@ fn o6_o7_waiting_query_counts_open_questions_with_no_letter_details_or_notificat
         "active"
     );
 }
+
+#[test]
+fn o5_i5_r6_home_form_recovery_uses_the_right_idea_without_repeating_dispatch() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 9, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let current = idea(&mut a);
+    a.edit.board.reception.queue.clear();
+    let key=a.edit.insert_letter(ORCHESTRATOR,Kind::Form,"归属".into(),
+        json!({"message":"选择归属","requestedSchema":{"properties":{"details":{"type":"string"}}}}),vec![],"runtime");
+    *a.edit.form(ORCHESTRATOR).unwrap() = key.clone();
+    let original = a.edit.board.ideas[&current].original.clone();
+    a.edit.recover().unwrap();
+    a.edit.recover().unwrap();
+    assert_eq!(a.edit.board.letters[&key].state, LetterState::Pending);
+    assert!(a.edit.board.reception.current.is_empty());
+    let later = a
+        .user("submit_idea", json!({"text":"另一个想法"}), vec![])
+        .unwrap()["message_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply =
+        json!({"id":key,"answer":{"action":"accept","fields":{"details":"原想法标记35321"}}});
+    a.user("reply", reply.clone(), vec![]).unwrap();
+    assert!(a.user("reply", reply, vec![]).is_err());
+    assert_eq!(
+        a.edit.board.reception.queue,
+        [later.clone(), current.clone()]
+    );
+    let board = &a.edit.board;
+    assert_eq!(board.ideas[&current].original, original);
+    let prompt = |id: &str| iwork_app::ade::orchestrator_input(board, &board.ideas[id]);
+    assert!(prompt(&current).contains("选择归属"));
+    assert_eq!(prompt(&current).matches("原想法标记35321").count(), 1);
+    assert!(!prompt(&later).contains("原想法标记35321"));
+    assert!(board.tasks.is_empty());
+}

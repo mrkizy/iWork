@@ -242,16 +242,12 @@ impl Edit<'_> {
             .ok_or_else(|| Fault::missing("找不到这封信"))?
             .clone();
         let id = &letter.task;
-        let code = if letter.kind == Kind::Form {
-            if self.form(id)? != letter_id {
-                return Err(Fault::conflict("厂商提问已经失效"));
-            }
-            false
-        } else {
-            self.task(id)?.write_code
-        };
+        let code = letter.kind != Kind::Form && self.task(id)?.write_code;
         validate_answer(&letter, &answer, code)?;
         let mut effects = Effects::default();
+        if letter.kind == Kind::Form {
+            effects.form = self.answer_form(&letter, &answer)?;
+        }
         if letter.kind == Kind::Topics && !answer.selected.is_empty() {
             let tasks = self.topic_tasks(&letter, &answer)?;
             effects.spawned = self.create(tasks)?;
@@ -263,23 +259,6 @@ impl Edit<'_> {
         current.answered_at = Some(self.now);
 
         if letter.kind == Kind::Form {
-            if id != ORCHESTRATOR {
-                let mut fields = format!("厂商提问「{}」的原答复：{}", letter.title, answer.action);
-                if answer.action == "accept" {
-                    fields.push_str(&answer.fields.to_string());
-                }
-                let original = self.message("system", fields, answer.files.clone());
-                // 仍持有厂商回合，按答复时间与其他续跑请求一起等名额。
-                let now = self.now;
-                let t = self.change(id)?;
-                t.queued_at = now;
-                t.unconfirmed.push(original);
-            }
-            effects.form = Some(if answer.action == "decline" {
-                json!({"action":"decline"})
-            } else {
-                json!({"action":"accept","content":answer.fields})
-            });
             return Ok(effects);
         }
         if letter.kind == Kind::Review {
@@ -339,6 +318,11 @@ impl Edit<'_> {
             text.push_str(
                 "\n先核对原会话、工作区和本任务信件，确认已做过哪些操作，只继续未完成的部分。",
             );
+            if self.board.letters.values().any(|l| {
+                l.task == *id && l.source == form::INTERRUPTED && l.state == LetterState::Pending
+            }) {
+                text.push_str("\n原有的厂商提问仍待答复。继续不代表用户回答了原题，请等待原信答复，不要重复提问。");
+            }
         }
         if !effects.spawned.is_empty() {
             text.push_str(&format!(

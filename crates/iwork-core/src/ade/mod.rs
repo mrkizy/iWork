@@ -6,6 +6,7 @@ mod recovery;
 mod schedule;
 mod validation;
 pub use create::*;
+pub use form::{form_response, restored_form_message};
 pub use letters::*;
 pub use recovery::turn_input;
 pub use schedule::*;

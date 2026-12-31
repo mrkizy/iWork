@@ -1,6 +1,25 @@
 //! 厂商问题保留原类型。只校验 ACP 表单支持的基础类型和候选约束，不能用字符串替代结构化答复。
 use super::*;
+use serde_json::json;
 use std::collections::BTreeSet;
+
+pub(super) const INTERRUPTED: &str = "runtime_interrupted";
+
+pub fn form_response(answer: &Answer) -> Value {
+    if answer.action == "decline" {
+        json!({"action":"decline"})
+    } else {
+        json!({"action":"accept","content":answer.fields})
+    }
+}
+
+/// 旧连接已关闭。保留与在线返回完全相同的结构化答复，附原问题避免错配。
+pub fn restored_form_message(letter: &Letter, answer: &Answer) -> String {
+    format!(
+        "上次回合中断。以下为用户对原提问的答复，请核对已完成的工作后继续。\n{}",
+        json!({"letter_id":letter.id,"question":letter.body,"response":form_response(answer)})
+    )
+}
 
 fn count_ok(n: usize, spec: &Value, min: &str, max: &str) -> bool {
     spec[min].as_u64().is_none_or(|m| n as u64 >= m)
@@ -73,6 +92,94 @@ pub(super) fn validate(schema: &Value, fields: &Value) -> Result<()> {
 }
 
 impl Edit<'_> {
+    pub(super) fn answer_form(
+        &mut self,
+        letter: &Letter,
+        answer: &Answer,
+    ) -> Result<Option<Value>> {
+        let id = &letter.task;
+        if letter.source == INTERRUPTED {
+            if id == ORCHESTRATOR {
+                let idea = self
+                    .board
+                    .ideas
+                    .values_mut()
+                    .find(|i| i.interrupted_form == letter.id)
+                    .ok_or_else(|| Fault::conflict("原消息已不存在"))?;
+                idea.error.clear();
+                idea.done = false;
+                self.board.reception.queue.push(idea.id.clone());
+            } else {
+                if self.task(id)?.status == Status::Blocked {
+                    self.move_to(id, Action::Wake)?;
+                }
+                let text = restored_form_message(letter, answer);
+                self.queue_input(id, self.message("system", text, answer.files.clone()))?;
+            }
+            return Ok(None);
+        }
+        if *self.form(id)? != letter.id {
+            return Err(Fault::conflict("厂商提问已经失效"));
+        }
+        if id != ORCHESTRATOR {
+            let mut fields = format!("厂商提问「{}」的原答复：{}", letter.title, answer.action);
+            if answer.action == "accept" {
+                fields.push_str(&answer.fields.to_string());
+            }
+            let original = self.message("system", fields, answer.files.clone());
+            // 仍持有厂商回合，按答复时间与其他续跑请求一起等名额。
+            let now = self.now;
+            let t = self.change(id)?;
+            t.queued_at = now;
+            t.unconfirmed.push(original);
+        }
+        Ok(Some(form_response(answer)))
+    }
+
+    pub(super) fn interrupt_form(&mut self, id: &str) -> Result<Option<Id>> {
+        let key = std::mem::take(self.form(id)?);
+        if let Some(l) = self.board.letters.get_mut(&key)
+            && l.task == id
+            && l.kind == Kind::Form
+            && l.state == LetterState::Pending
+        {
+            l.source = INTERRUPTED.into();
+            return Ok(Some(key));
+        }
+        Ok(None)
+    }
+
+    /// 同一会话重发未答原题时只恢复投递通道，不再生成第二封信。
+    pub fn ask_form(&mut self, id: &str, body: Value) -> Result<()> {
+        if !self.form(id)?.is_empty() {
+            return Err(Fault::conflict("该会话已有待答复表单"));
+        }
+        let original = self.board.ideas.get(&self.board.reception.current);
+        let prior = self.board.letters.values_mut().find(|l| {
+            l.task == id
+                && l.kind == Kind::Form
+                && l.state == LetterState::Pending
+                && l.source == INTERRUPTED
+                && l.body == body
+                && (id != ORCHESTRATOR || original.is_some_and(|i| i.interrupted_form == l.id))
+        });
+        let key = if let Some(l) = prior {
+            l.source = "runtime".into();
+            l.id.clone()
+        } else {
+            let title = body["message"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("厂商提问")
+                .chars()
+                .take(MAX_SUBJECT)
+                .collect();
+            self.insert_letter(id, Kind::Form, title, body, vec![], "runtime")
+        };
+        *self.form(id)? = key;
+        Ok(())
+    }
+
     pub fn form(&mut self, id: &str) -> Result<&mut Id> {
         if id == ORCHESTRATOR {
             Ok(&mut self.board.reception.form)

@@ -174,7 +174,6 @@ impl Writer {
     }
 
     pub(super) fn dispatch(&mut self) -> Result<()> {
-        self.home_message = None;
         self.change(|e| {
             let r = &mut e.board.reception;
             r.current = r.queue.remove(0);
@@ -191,6 +190,7 @@ impl Writer {
                 Ok(())
             });
         };
+        self.home_message = (!idea.reply.is_empty()).then(String::new);
         let mut req = SessionRequest {
             cwd: self.addr.root.join("orchestrator"),
             vendor: r.vendor.clone(),
@@ -209,7 +209,7 @@ impl Writer {
         }) {
             return self.finish(ORCHESTRATOR, Err(e));
         }
-        self.spawn(ORCHESTRATOR, r.current.clone(), req);
+        self.spawn(ORCHESTRATOR, id(), req);
         Ok(())
     }
 
@@ -315,17 +315,7 @@ impl Writer {
             return Ok(());
         }
         self.flush(task)?;
-        self.change(|e| {
-            let title = form["message"]
-                .as_str()
-                .unwrap_or("厂商提问")
-                .chars()
-                .take(MAX_SUBJECT)
-                .collect();
-            let key = e.insert_letter(task, Kind::Form, title, form, vec![], "runtime");
-            *e.form(task)? = key;
-            Ok(())
-        })?;
+        self.change(|e| e.ask_form(task, form))?;
         self.forms.insert(task.into(), reply);
         Ok(())
     }
@@ -344,11 +334,7 @@ impl Writer {
             .answer
             .as_ref()
             .ok_or_else(|| Fault::internal("提问没有对应答复"))?;
-        let response = if a.action == "decline" {
-            json!({"action":"decline"})
-        } else {
-            json!({"action":"accept","content":a.fields})
-        };
+        let response = form_response(a);
         self.change(|e| {
             e.form(task)?.clear();
             Ok(())

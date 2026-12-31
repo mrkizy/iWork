@@ -32,7 +32,7 @@ impl Edit<'_> {
                     "后台退出导致检查中断，已停止本次检查。请核对已有进度后再提交。",
                 )?;
             } else if t.status == Status::Active {
-                self.close_form(&id)?;
+                self.interrupt_form(&id)?;
                 let current = self.change(&id)?;
 
                 current.unconfirmed.append(&mut current.inflight);
@@ -45,15 +45,19 @@ impl Edit<'_> {
                 )?;
             }
         }
-        self.close_form(ORCHESTRATOR)?;
-        if !self.board.reception.current.is_empty() {
-            let id = std::mem::take(&mut self.board.reception.current);
-            if let Some(idea) = self.board.ideas.get_mut(&id) {
-                idea.done = true;
-                if idea.task.is_empty() && idea.candidates.is_empty() {
-                    idea.error = "上次分派中断，请检查任务树后重试。".into()
-                }
+        let id = std::mem::take(&mut self.board.reception.current);
+        if self.board.ideas.contains_key(&id) {
+            let interrupted = self.interrupt_form(ORCHESTRATOR)?;
+            let idea = self.board.ideas.get_mut(&id).expect("已核对想法编号");
+            idea.done = true;
+            if let Some(question) = interrupted {
+                idea.interrupted_form = question;
+                idea.error = "上次提问时连接中断，仍可在收件箱答复原问题。".into();
+            } else if idea.task.is_empty() && idea.candidates.is_empty() {
+                idea.error = "上次分派中断，请检查任务树后重试。".into()
             }
+        } else {
+            self.close_form(ORCHESTRATOR)?;
         }
         Ok(())
     }

@@ -109,6 +109,18 @@ function Answered(p:{l:Letter;answer:Answer}){
   </section>;
 }
 
+function FormHistory(p:{letter:Letter}){
+  const schema=()=>p.letter.body.requestedSchema;
+  return <For each={Object.entries(schema()?.properties??{})}>{([name,field])=>{
+    const list=options(field.type==="array"?field.items:field);
+    return <div>
+      <strong>{field.title||name}{schema()?.required?.includes(name)?" *":""}</strong>
+      <Show when={field.description}><p class="prose">{field.description}</p></Show>
+      <Show when={list.length}><p class="sub">选项　{list.map(o=>o.title).join("、")}</p></Show>
+    </div>;
+  }}</For>;
+}
+
 function FormInput(p:{name:string;field:FormField;required:boolean;set:(value:unknown)=>void;value:unknown}){
   const f=()=>p.field;
   const choices=()=>options(f());
@@ -237,7 +249,10 @@ function LetterView(p:{id:string;after:()=>void}){
         </Show>
         <Show when={kind()==="form"}>
           <div class="stack"><Rich text={body().message}/>
-            <Show when={can()}><For each={Object.entries(body().requestedSchema?.properties??{})}>{([name,field])=>
+            <Show when={can()&&l().source==="runtime_interrupted"}>
+              <Notice>原回合已中断。答复后会自动续接，把原问题和你的答复一起送回。</Notice>
+            </Show>
+            <Show when={can()} fallback={<FormHistory letter={l()}/>}><For each={Object.entries(body().requestedSchema?.properties??{})}>{([name,field])=>
               <FormInput name={name} field={field} required={!!body().requestedSchema?.required?.includes(name)}
                 value={fields()[name]} set={value=>fill(s=>({...s,[name]:value}))}/>
             }</For></Show>

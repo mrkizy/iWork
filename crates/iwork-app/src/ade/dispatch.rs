@@ -79,13 +79,20 @@ pub fn orchestrator_input(b: &Board, idea: &Idea) -> String {
         .filter(|p| p.available)
         .map(|p| json!({"id":p.id,"name":p.name}))
         .collect::<Vec<_>>();
-    format!(
+    let mut input = format!(
         "message_id: {}\n可用项目：{}\n可用厂商：{}\n用户原话：\n{}",
         idea.id,
         json!(projects(b)),
         json!(available),
         idea.original.text
-    )
+    );
+    if let Some(letter) = b.letters.get(&idea.interrupted_form)
+        && let Some(answer) = &letter.answer
+    {
+        input.push_str("\n\n[iWork 系统消息]\n");
+        input.push_str(&restored_form_message(letter, answer));
+    }
+    input
 }
 
 fn placement(t: &Task, reason: String, existing: bool) -> Placement {

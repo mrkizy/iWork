@@ -847,3 +847,127 @@ fn t13_t7_new_input_never_silently_discards_a_successful_delivery() {
         assert_ne!(e.task(&id).unwrap().delivery, first);
     }
 }
+
+fn interrupted_choice(e: &mut Edit<'_>) -> (Id, Id, Id) {
+    let task = active(e);
+    e.acknowledge_input(&task).unwrap();
+    let body = json!({"message":"图案","requestedSchema":{"type":"object","properties":{
+        "symbol":{"type":"string","oneOf":[{"const":"moon","title":"月牙"},{"const":"shade","title":"阳伞"}]},
+        "pinned":{"type":"boolean"},
+        "zones":{"type":"array","items":{"enum":["north","south"]}}
+    },"required":["symbol"]}});
+    let question = e.insert_letter(
+        &task,
+        Kind::Form,
+        "图案".into(),
+        body.clone(),
+        vec![],
+        "runtime",
+    );
+    *e.form(&task).unwrap() = question.clone();
+    e.recover().unwrap();
+    e.recover().unwrap();
+    assert_eq!(e.board.letters[&question].body, body);
+    assert_eq!(e.board.letters[&question].state, LetterState::Pending);
+    assert!(e.task(&task).unwrap().form.is_empty());
+    assert_eq!(e.task(&task).unwrap().status, Status::Blocked);
+    let resume: Vec<_> = e
+        .board
+        .letters
+        .values()
+        .filter(|l| l.kind == Kind::Resume)
+        .collect();
+    assert_eq!(resume.len(), 1);
+    (task, question, resume[0].id.clone())
+}
+
+#[test]
+fn i3_i5_r6_unanswered_original_form_survives_recovery_and_wakes_once() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 9, next);
+    let (task, question, resume) = interrupted_choice(&mut e);
+    let invalid = Answer {
+        fields: json!({"symbol":"fake"}),
+        ..answer("accept")
+    };
+    assert!(e.reply(&question, invalid).is_err());
+    assert_eq!(e.board.letters[&question].state, LetterState::Pending);
+    let choice = Answer {
+        fields: json!({"symbol":"moon","pinned":false,"zones":["north","south"]}),
+        ..answer("accept")
+    };
+    assert!(e.reply(&question, choice.clone()).unwrap().form.is_none());
+    assert!(e.reply(&question, choice.clone()).is_err());
+    assert_eq!(e.board.letters[&question].answer, Some(choice));
+    assert_eq!(e.board.letters[&resume].state, LetterState::Withdrawn);
+    assert_eq!(e.task(&task).unwrap().status, Status::Queued);
+    e.recover().unwrap();
+    e.start(&task).unwrap();
+    let text = turn_input(e.task(&task).unwrap());
+    assert!(text.contains(&question));
+    assert!(text.contains("月牙") && text.contains("阳伞"));
+    assert!(text.contains(r#""zones":["north","south"]"#));
+    assert!(text.contains(r#""pinned":false"#));
+    assert_eq!(text.matches(r#""symbol":"moon""#).count(), 1);
+    assert!(!pending(e.board, &task));
+}
+
+#[test]
+fn i3_r6_continue_cannot_answer_the_original_form_or_allow_premature_delivery() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 9, next);
+    let (task, question, resume) = interrupted_choice(&mut e);
+    e.reply(&resume, answer("continue")).unwrap();
+    e.start(&task).unwrap();
+    assert!(pending(e.board, &task));
+    assert!(e.board.letters[&question].answer.is_none());
+    assert!(e.submit(&task, &delivery(), vec![]).is_err());
+    e.end_turn(&task).unwrap();
+    assert_eq!(e.task(&task).unwrap().wait, Some(Wait::Reply));
+    assert!(
+        e.reply(&question, answer("decline"))
+            .unwrap()
+            .form
+            .is_none()
+    );
+    e.start(&task).unwrap();
+    assert!(turn_input(e.task(&task).unwrap()).contains(r#""action":"decline""#));
+}
+
+#[test]
+fn i3_r6_abandon_withdraws_the_unanswered_original_form() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 9, next);
+    let (task, question, resume) = interrupted_choice(&mut e);
+    e.reply(&resume, answer("abandon")).unwrap();
+    assert_eq!(e.board.letters[&question].state, LetterState::Withdrawn);
+    assert!(e.reply(&question, answer("decline")).is_err());
+    assert_eq!(e.task(&task).unwrap().status, Status::Cancelling);
+}
+
+#[test]
+fn r6_reissued_form_reuses_only_the_same_tasks_unanswered_letter() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 9, next);
+    let (task, question, resume) = interrupted_choice(&mut e);
+    let original = e.board.letters[&question].body.clone();
+    let other = active(&mut e);
+    e.ask_form(&other, original.clone()).unwrap();
+    assert_ne!(e.task(&other).unwrap().form, question);
+    e.reply(&resume, answer("continue")).unwrap();
+    e.start(&task).unwrap();
+    let count = e.board.letters.len();
+    e.ask_form(&task, original.clone()).unwrap();
+    assert_eq!(e.board.letters.len(), count);
+    assert_eq!(e.task(&task).unwrap().form, question);
+    assert!(e.ask_form(&task, original).is_err());
+    let choice = Answer {
+        fields: json!({"symbol":"shade"}),
+        ..answer("accept")
+    };
+    assert_eq!(
+        e.reply(&question, choice).unwrap().form.unwrap(),
+        json!({"action":"accept","content":{"symbol":"shade"}})
+    );
+    assert!(e.task(&task).unwrap().pending.is_empty());
+}

@@ -125,6 +125,8 @@ pub struct Placement {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Idea {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub interrupted_form: Id,
     pub original: Message,
     pub reply: String,
     pub candidates: Vec<Placement>,
