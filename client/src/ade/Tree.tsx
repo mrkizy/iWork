@@ -14,6 +14,7 @@ import {
   connectors,
   visible,
   type NodeInfo,
+  type Positioned,
 } from "./layout";
 import { time, units, visibleStatus, type Task } from "./model";
 import "./tree.css";
@@ -228,7 +229,8 @@ function Canvas(p: { root: NodeInfo; nodes: Map<string, NodeInfo> }) {
     equals: (a, b) => !!a && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h,
   });
   const path = createMemo(() => connectors(scene().links, bounds()));
-  const items = createMemo(() => visible(scene(), box(), zoom()));
+  const positions = createMemo(() => new Map(scene().nodes.map((n) => [n.row.task.id, n])));
+  const items = createMemo(() => visible(scene(), bounds()).map((n) => n.row.task.id));
   let area!: HTMLDivElement;
   let frame = 0;
   function readViewport() {
@@ -244,7 +246,7 @@ function Canvas(p: { root: NodeInfo; nodes: Map<string, NodeInfo> }) {
   }
   const [marked, highlight] = createSignal("");
   function center(id: string) {
-    const row = scene().nodes.find((n) => n.row.task.id === id);
+    const row = positions().get(id);
     if (!area || !row) return;
     area.scrollLeft = Math.max(0, (row.x + CARD.width / 2) * zoom() - area.clientWidth / 2);
     area.scrollTop = Math.max(0, (row.y + CARD.height / 2) * zoom() - area.clientHeight / 2);
@@ -344,60 +346,62 @@ function Canvas(p: { root: NodeInfo; nodes: Map<string, NodeInfo> }) {
               <path d={path()} />
             </svg>
             <For each={items()}>
-              {(n) => {
-                const row = n.row,
-                  t = row.task;
+              {(id) => {
+                // 更新文字或统计时保留原按钮。仅离开渲染区域的节点才卸载。
+                const n = createMemo<Positioned>((last) => positions().get(id) ?? last, positions().get(id)!);
+                const row = () => n().row;
+                const task = () => row().task;
                 return (
                   <div
                     class="tree-card"
-                    classList={{ marked: t.id === marked() }}
+                    classList={{ marked: id === marked() }}
                     style={{
-                      transform: `translate(${n.x - bounds().x}px,${n.y - bounds().y}px)`,
+                      transform: `translate(${n().x - bounds().x}px,${n().y - bounds().y}px)`,
                       width: CARD.width + "px",
                       height: CARD.height + "px",
                     }}
                   >
                     <button
                       class="tree-node"
-                      aria-label={t.title}
+                      aria-label={task().title}
                       onClick={() => {
-                        highlight(t.id);
-                        v.openDetail(t.id);
+                        highlight(id);
+                        v.openDetail(id);
                       }}
                     >
                       <span class="row">
-                        <StatusPill task={t} />
+                        <StatusPill task={task()} />
                         <span class="space" />
-                        <span class="sub clipped">{v.providerName(t.vendor)}</span>
+                        <span class="sub clipped">{v.providerName(task().vendor)}</span>
                       </span>
-                      <strong title={t.title}>{t.title}</strong>
+                      <strong title={task().title}>{task().title}</strong>
                       <span class="sub clipped">
-                        {v.projectName(t.project)}
-                        {t.project !== p.root.task.project ? " · 跨项目" : ""}
+                        {v.projectName(task().project)}
+                        {task().project !== p.root.task.project ? " · 跨项目" : ""}
                       </span>
                       <span class="row sub">
                         <Icon name="branch" size={13} />
-                        {row.done}/{row.children.length} 子任务
-                        <span classList={{ mail: true, waiting: !!row.replies }}>
+                        {row().done}/{row().children.length} 子任务
+                        <span classList={{ mail: true, waiting: !!row().replies }}>
                           <Icon name="mail" size={13} />
-                          {row.replies} 待答复
+                          {row().replies} 待答复
                         </span>
                       </span>
                       <span
                         class="usage"
-                        title={`自身 ${units.format(t.usage.total)} · 含子任务 ${units.format(row.total)} tokens`}
+                        title={`自身 ${units.format(task().usage.total)} · 含子任务 ${units.format(row().total)} tokens`}
                       >
-                        自身 {ellipsisUsage(t.usage.total)} · 合计 {ellipsisUsage(row.total)} tokens
+                        自身 {ellipsisUsage(task().usage.total)} · 合计 {ellipsisUsage(row().total)} tokens
                       </span>
                     </button>
-                    <Show when={row.children.length}>
+                    <Show when={row().children.length}>
                       <button
                         class="fold"
-                        aria-label={n.folded ? "展开子任务" : "折叠子任务"}
-                        aria-expanded={!n.folded}
-                        onClick={() => fold(new Map(folds()).set(t.id, !n.folded))}
+                        aria-label={n().folded ? "展开子任务" : "折叠子任务"}
+                        aria-expanded={!n().folded}
+                        onClick={() => fold(new Map(folds()).set(id, !n().folded))}
                       >
-                        <Icon name={n.folded ? "plus" : "minus"} size={15} />
+                        <Icon name={n().folded ? "plus" : "minus"} size={15} />
                       </button>
                     </Show>
                   </div>

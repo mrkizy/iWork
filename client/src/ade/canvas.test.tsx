@@ -31,3 +31,33 @@ it("T-1：缩放 500 个节点，滚动条覆盖全图，连线和卡片只绘�
   await waitFor(() => expect(viewport.scrollTop).toBeLessThan(middle / 2));
   expect(screen.getByRole("button", { name: "测试任务1" })).toBeInTheDocument();
 });
+
+it("T-1 T-2 T-12：信件和用量变化时保持已聚焦节点的身份，移除子项时正常重排", async () => {
+  const b = sample(1);
+  b.tasks.t2 = task(2, { parent: "t1", root: "t1", depth: 2 });
+  const { change } = display(b);
+  click("任务树");
+  const root = await screen.findByRole("button", { name: "测试任务1" });
+  root.focus();
+  const child = b.tasks.t2;
+  change("tasks", "t2", { ...child, status: "completed", usage: { ...child.usage, total: 50 } });
+  expect(root).toHaveFocus();
+  expect(root).toHaveTextContent("1/1 子任务");
+  expect(root).toHaveTextContent("合计 61 tokens");
+  change("letters", "f", {
+    id: "f",
+    kind: "confirm",
+    state: "pending",
+    task: "t1",
+    title: "选择",
+    body: {},
+    files: [],
+  });
+  expect(root).toHaveFocus();
+  expect(root).toHaveTextContent("1 待答复");
+  change("tasks", "t2");
+  expect(root).toHaveFocus();
+  expect(root).toHaveTextContent("0/0 子任务");
+  expect(root).toHaveTextContent("合计 11 tokens");
+  expect(screen.queryByRole("button", { name: "测试任务2" })).not.toBeInTheDocument();
+});

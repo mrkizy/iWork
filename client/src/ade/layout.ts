@@ -84,8 +84,8 @@ export function canvasBounds(layout: Layout, box: Box, zoom: number): Box {
   const bottom = Math.min(layout.height, Math.ceil((box.y + box.h) / zoom / dy + 1) * dy);
   return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y) };
 }
-export function visible(layout: Layout, box: Box, zoom: number) {
-  const { x, y, w, h } = canvasBounds(layout, box, zoom);
+export function visible(layout: Layout, box: Box, zoom?: number) {
+  const { x, y, w, h } = zoom === undefined ? box : canvasBounds(layout, box, zoom);
   return layout.nodes.filter(
     (n) => n.x + CARD.width >= x && n.x <= x + w && n.y + CARD.height >= y && n.y <= y + h,
   );
