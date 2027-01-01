@@ -15,8 +15,8 @@ pub(super) struct Report {
 
 /// 先拦住检查进程，直到进程组外的观察者就绪。后台崩溃会让观察者收到 EOF。
 /// 观察者使用独立进程组，避免它自己在清理其他成员之前被同一信号中断。
-async fn guarded_command(dir: &Path, cmd: &str) -> Result<(Child, Child, ChildStdin)> {
-    let mut child = Command::new("/bin/sh")
+fn guarded_command(dir: &Path, cmd: &str) -> Result<(Child, Child, ChildStdin)> {
+    let child = Command::new("/bin/sh")
         .args([
             "-c",
             r#"read -r go || exit 125; exec /bin/sh -c "$1" </dev/null"#,
@@ -49,13 +49,6 @@ async fn guarded_command(dir: &Path, cmd: &str) -> Result<(Child, Child, ChildSt
         .spawn()
         .map_err(error)?;
     let life = guard.stdin.take().expect("存活管道");
-    child
-        .stdin
-        .take()
-        .expect("启动管道")
-        .write_all(b"go\n")
-        .await
-        .map_err(error)?;
     Ok((child, guard, life))
 }
 
@@ -72,27 +65,40 @@ async fn commands(
         return Ok(true);
     }
     let deadline = tokio::time::Instant::now() + limit;
-    for (i, cmd) in list.iter().enumerate() {
+    let expired = || Fault::unavailable("检查超过总时限，已停止");
+    let cancelled = || Fault::new(Code::Cancelled, "已停止检查");
+    let check_budget = || {
         if stop.is_cancelled() {
-            return Err(Fault::new(Code::Cancelled, "已停止检查"));
+            return Err(cancelled());
         }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(expired());
+        }
+        Ok(())
+    };
+    for (i, cmd) in list.iter().enumerate() {
+        check_budget()?;
         output.note(&format!("第 {} 项检查", i + 1));
-        let (mut child, mut guard, mut life) = guarded_command(dir, cmd).await?;
+        let (mut child, mut guard, mut life) = guarded_command(dir, cmd)?;
         let pid = child
             .id()
             .ok_or_else(|| Fault::internal("检查进程已结束"))?;
         let stdout = child.stdout.take().expect("管道");
         let stderr = child.stderr.take().expect("管道");
         let result = tokio::select! {
-            r=async{
+            biased;
+            _ = stop.cancelled() => Err(cancelled()),
+            _ = tokio::time::sleep_until(deadline) => Err(expired()),
+            _ = guard.wait() => Err(Fault::internal("检查的存活管道意外关闭")),
+            r = async {
+                // 创建进程也可能耗完剩余时间。放行前最后一次核对，失败走相同的清理路径。
+                check_budget()?;
+                child.stdin.take().expect("启动管道").write_all(b"go\n").await.map_err(error)?;
                 tokio::try_join!(
-                    async{child.wait().await.map_err(error)},
+                    async { child.wait().await.map_err(error) },
                     output.capture(files, stdout, stderr),
                 )
-            }=>r,
-            _=guard.wait()=>Err(Fault::internal("检查的存活管道意外关闭")),
-            _=stop.cancelled()=>Err(Fault::new(Code::Cancelled,"已停止检查")),
-            _=tokio::time::sleep_until(deadline)=>Err(Fault::unavailable("检查超过总时限，已停止")),
+            } => r,
         };
         let (status, ()) = match result {
             Ok(r) => r,
@@ -113,6 +119,7 @@ async fn commands(
         if !guard.wait().await.map_err(error)?.success() {
             return Err(Fault::internal("检查进程组未正常退出"));
         }
+        check_budget()?;
         output.note(&status.to_string());
         if !status.success() {
             return Ok(false);
@@ -370,7 +377,7 @@ mod tests {
         let err = commands(dir.path(), &cmds, &stop, Duration::from_millis(190))
             .await
             .unwrap_err();
-        assert!(err.message.contains("时限"));
+        assert!(err.message.contains("时限"), "{}", err.message);
         stop.cancel();
         assert_eq!(
             commands(dir.path(), &cmds, &stop, Duration::from_secs(2))
@@ -379,6 +386,26 @@ mod tests {
                 .code,
             Code::Cancelled
         );
+    }
+
+    #[tokio::test]
+    async fn t7_t9_an_expired_deadline_never_starts_a_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = CancellationToken::new();
+        let list = ["touch should_not_start".into()];
+        // 先用不存在的工作区确定没有尝试启动，再核对真实目录中没有发生写入。
+        for path in [dir.path().join("missing"), dir.path().to_owned()] {
+            let fault = commands(&path, &list, &stop, Duration::ZERO)
+                .await
+                .unwrap_err();
+            assert!(fault.message.contains("时限"), "{}", fault.message);
+            assert!(!dir.path().join("should_not_start").exists());
+        }
+        stop.cancel();
+        let fault = commands(dir.path(), &list, &stop, Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert_eq!(fault.code, Code::Cancelled);
     }
 
     #[tokio::test]
