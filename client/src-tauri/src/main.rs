@@ -123,11 +123,10 @@ async fn ui_intent(
             } else {
                 "xdg-open"
             };
-            let status = tokio::process::Command::new(cmd)
-                .arg(url.as_str())
-                .status()
-                .await
-                .map_err(fault)?;
+            let mut opener = tokio::process::Command::new(cmd);
+            #[cfg(target_os = "linux")]
+            iwork_client_core::desktop_env::for_user(opener.as_std_mut());
+            let status = opener.arg(url.as_str()).status().await.map_err(fault)?;
             if !status.success() {
                 return Err(fault("打开链接失败"));
             }
@@ -197,7 +196,13 @@ fn dropped(app: tauri::AppHandle, paths: Vec<PathBuf>) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    let graphics = rendering::bootstrap();
     let _log = iwork_client_core::logging::init();
+    #[cfg(target_os = "linux")]
+    if let Err(error) = graphics {
+        tracing::warn!(%error, "early WebKit configuration failed, using window settings");
+    }
     tauri::Builder::default()
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()

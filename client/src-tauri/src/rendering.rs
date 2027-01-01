@@ -11,18 +11,58 @@ fn software_only(
         && devices == [Some(false); 3]
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn configure(window: &tauri::WebviewWindow) {
-    use std::env::var_os;
-    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+fn rendering_preference(present: impl Fn(&str) -> bool) -> bool {
+    [
+        "WEBKIT_FORCE_COMPOSITING_MODE",
+        "WEBKIT_DISABLE_COMPOSITING_MODE",
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+        "WEBKIT_DMABUF_RENDERER_BUFFER_FORMAT",
+        "WEBKIT_SKIA_ENABLE_CPU_RENDERING",
+        "GDK_GL",
+        "DRI_PRIME",
+        "MESA_LOADER_DRIVER_OVERRIDE",
+        "GALLIUM_DRIVER",
+    ]
+    .into_iter()
+    .any(present)
+}
 
-    if !software_only(
+#[cfg(target_os = "linux")]
+fn prefer_software() -> bool {
+    use std::env::var_os;
+
+    software_only(
         std::env::var("DISPLAY").ok().as_deref(),
         var_os("WAYLAND_DISPLAY").is_some(),
-        var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_some()
-            || var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some(),
+        rendering_preference(|name| var_os(name).is_some()),
         ["/dev/dri", "/dev/nvidiactl", "/dev/dxg"].map(|path| std::fs::exists(path).ok()),
-    ) {
+    )
+}
+
+/// 在 GTK 探测 EGL 前生效，避免对运行中的进程做不安全的环境写入。
+#[cfg(target_os = "linux")]
+pub(super) fn bootstrap() -> std::io::Result<()> {
+    use iwork_client_core::desktop_env;
+    use std::os::unix::process::CommandExt;
+    if !desktop_env::can_configure() || !prefer_software() {
+        return Ok(());
+    }
+    let mut args = std::env::args_os();
+    let mut cmd = std::process::Command::new("/proc/self/exe");
+    if let Some(name) = args.next() {
+        cmd.arg0(name);
+    }
+    cmd.args(args);
+    desktop_env::for_webview(&mut cmd);
+    Err(cmd.exec())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn configure(window: &tauri::WebviewWindow) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+
+    if !iwork_client_core::desktop_env::configured_here() && !prefer_software() {
         return;
     }
     if let Err(error) = window.with_webview(|web| {
@@ -41,6 +81,23 @@ pub(super) fn configure(window: &tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn t1_explicit_rendering_preferences_take_precedence() {
+        assert!(!rendering_preference(|_| false));
+        for selected in [
+            "WEBKIT_FORCE_COMPOSITING_MODE",
+            "WEBKIT_DISABLE_COMPOSITING_MODE",
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+            "WEBKIT_DMABUF_RENDERER_BUFFER_FORMAT",
+            "WEBKIT_SKIA_ENABLE_CPU_RENDERING",
+            "DRI_PRIME",
+            "GDK_GL",
+        ] {
+            assert!(rendering_preference(|key| key == selected), "{selected}");
+        }
+    }
 
     #[test]
     fn t1_virtual_display_without_graphics_avoids_software_gl() {

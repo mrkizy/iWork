@@ -1,5 +1,7 @@
 //! 桌面壳通过经身份校验的连接使用任务后台。
 pub mod ade;
+#[cfg(target_os = "linux")]
+pub mod desktop_env;
 pub mod launcher;
 pub mod logging;
 pub mod session {

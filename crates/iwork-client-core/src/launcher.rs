@@ -83,6 +83,8 @@ impl Spawn for DetachedSpawn {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         let mut cmd = Command::new(exe);
+        #[cfg(target_os = "linux")]
+        crate::desktop_env::for_user(&mut cmd);
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
