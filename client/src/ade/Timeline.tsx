@@ -3,7 +3,8 @@ import { Button } from "../ui/Button";
 import { VirtualRows } from "../ui/VirtualRows";
 import { useView } from "./controller";
 import { Empty, TimelineRow } from "./Common";
-import type { History, Message } from "./model";
+import { HistoryIndex } from "./history";
+import type { History } from "./model";
 
 const WINDOW = 48;
 const MARGIN = 8;
@@ -11,7 +12,7 @@ const MARGIN = 8;
 // 只给当前视口和两侧的缓冲行创建 Markdown 节点。向前翻页时使用消息编号保留锚点。
 export function Timeline(p: { id: string }) {
   const v = useView();
-  const [history, setHistory] = createSignal<Message[]>([]);
+  const [history, setHistory] = createSignal(new HistoryIndex(), { equals: false });
   const [center, setCenter] = createSignal("");
   const [more, setMore] = createSignal(false);
   const [busy, work] = createSignal(false);
@@ -21,30 +22,35 @@ export function Timeline(p: { id: string }) {
   let before = 0;
   let request = 0;
 
-  const items = createMemo(() => {
-    const byId = new Map(history().map((m) => [m.id, m]));
-    for (const m of Object.values(v.timeline(p.id))) byId.set(m.id, m);
-    const keys = Array.from(byId.keys());
-    const index = new Map(keys.map((key, i) => [key, i]));
-    return { byId, keys, index };
+  const live = createMemo(() => {
+    const keys = Object.keys(v.timeline(p.id)).filter((id) => history().ordinal(id) === undefined);
+    return { keys, index: new Map(keys.map((key, i) => [key, i])) };
   });
-  const total = () => items().keys.length;
+  const total = () => history().size + live().keys.length;
+  const position = (id: string) => history().ordinal(id) ?? live().index.get(id);
+  const message = (id: string) => v.timeline(p.id)[id] ?? history().get(id);
+  function idAt(index: number) {
+    return history().idAt(index) ?? live().keys[index - history().size];
+  }
   const first = createMemo(() => {
     const latest = Math.max(0, total() - WINDOW);
-    const target = items().index.get(center());
-    return target === undefined ? latest : Math.min(latest, Math.max(0, target - WINDOW / 2));
+    const target = position(center());
+    return target === undefined
+      ? latest
+      : Math.min(latest, Math.max(0, history().size + target - WINDOW / 2));
   });
-  const keys = createMemo(() => items().keys.slice(first(), first() + WINDOW));
-  // 历史行使用负序号。向前加一页不会改变旧行的测量键。
+  const keys = createMemo(() =>
+    Array.from({ length: Math.min(WINDOW, total() - first()) }, (_, i) => idAt(first() + i)),
+  );
   function ordinal(id: string) {
-    return BigInt((items().index.get(id) ?? 0) - history().length);
+    return BigInt(position(id) ?? 0);
   }
   function seek(i: number) {
-    setCenter(i >= total() - 1 ? "" : (items().keys[Math.max(i, 0)] ?? ""));
+    setCenter(i >= total() - 1 ? "" : (idAt(Math.max(i, 0)) ?? ""));
   }
   function visible(a: bigint, b: bigint) {
-    const top = Number(a) + history().length;
-    const bottom = Number(b) + history().length;
+    const top = Number(a) + history().size;
+    const bottom = Number(b) + history().size;
     if (bottom === total() - 1) {
       setCenter("");
       return;
@@ -69,7 +75,10 @@ export function Timeline(p: { id: string }) {
       if (page.more && (!next || (before && next >= before))) throw Error("读取历史时收到无效页码");
       before = next;
       batch(() => {
-        setHistory((rows) => [...page.items.map((row) => row.message), ...rows]);
+        setHistory((rows) => {
+          rows.prepend(page.items.map((row) => row.message));
+          return rows;
+        });
         setMore(page.more);
       });
     } catch (e) {
@@ -88,7 +97,7 @@ export function Timeline(p: { id: string }) {
       work(false);
       setMore(false);
       setCenter("");
-      setHistory([]);
+      setHistory(new HistoryIndex());
       void load();
     }),
   );
@@ -121,7 +130,7 @@ export function Timeline(p: { id: string }) {
           onSeek={seek}
           onReachOldest={() => void load()}
           resetToken={v.generation()}
-          renderRow={(id) => <Show when={items().byId.get(id)}>{(m) => <TimelineRow m={m()} />}</Show>}
+          renderRow={(id) => <Show when={message(id)}>{(m) => <TimelineRow m={m()} />}</Show>}
         />
       </Show>
     </>
