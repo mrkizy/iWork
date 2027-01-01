@@ -26,6 +26,11 @@ def glyph(one, two, width):
 
 
 def summary(result):
+    display = result.get("display", {})
+    if (not isinstance(display, dict) or not all(display.get(k, 0) > 0 for k in ("id", "width", "height"))
+            or display.get("asleep") is not False or not all(display.get(k) is True for k in (
+                "online", "active", "keyWindow", "appActive", "windowVisible", "viewportOnScreen"))):
+        raise ValueError("测试窗口失焦、屏幕不可用或视口未完整显示")
     m = result["metrics"]
     n, rows = m["count"], m["rows"]
     if (result.get("visible") is not True or not 2 <= n <= 240 or n % 2
@@ -69,7 +74,7 @@ def summary(result):
         samples=quantiles(elapsed[1:-1]), all_keys=quantiles(elapsed),
         inserted=quantiles(elapsed[1:-1:2]), removed=quantiles(elapsed[2:-1:2]),
         step=result["step"], label=m["label"], epochs=[rows[0]["epoch"], rows[-1]["captured"]],
-        pixels_changed=len(changed), area=m["area"], unit="ms",
+        pixels_changed=len(changed), area=m["area"], display=display, unit="ms",
     )
 
 

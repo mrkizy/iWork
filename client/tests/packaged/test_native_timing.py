@@ -19,11 +19,27 @@ def sample():
                          pixels=dict(width=8, height=8, gray=base64.b64encode(gray).decode()),
                          epoch=stamp / 1000, captured=(stamp + duration) / 1000,
                          elapsedMs=duration, start=10 + i, end=10 + i + duration / 1000))
-    return dict(step=1, visible=True, metrics=dict(
+    return dict(step=1, visible=True, display=dict(
+        id=1, width=900, height=756, online=True, active=True, asleep=False,
+        keyWindow=True, appActive=True, windowVisible=True, viewportOnScreen=True), metrics=dict(
         count=4, rows=rows, area=[0, 0, 8, 8, 14], label="插话"))
 
 
 class NativeTiming(TestCase):
+    def test_requires_a_fully_visible_view_on_an_awake_display(self):
+        for change in [None, {}, {"id": 0}, {"online": False}, {"active": False}, {"asleep": True},
+                       {"keyWindow": False}, {"appActive": False}, {"windowVisible": False},
+                       {"viewportOnScreen": False}]:
+            result = sample()
+            if change is None:
+                result.pop("display")
+            elif not change:
+                result["display"] = {}
+            else:
+                result["display"].update(change)
+            with self.assertRaises(ValueError):
+                summary(result)
+
     def test_separates_prefix_and_cleanup_but_keeps_all_keys(self):
         data = summary(sample())
         self.assertEqual(data["samples"]["count"], 4)

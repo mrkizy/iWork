@@ -41,6 +41,23 @@ final class Desktop: XCTestCase {
             .write(to: url, options: .atomic)
     }
 
+    // Only the display containing this test window; never enumerate other windows.
+    private func display(_ view: WKWebView) -> [String: Any] {
+        guard let window = view.window, let screen = window.screen,
+              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
+        else { return [:] }
+        let viewport = window.convertToScreen(view.convert(view.bounds, to: nil))
+        var result: [String: Any] = [
+            "id":id, "width":screen.frame.width, "height":screen.frame.height,
+            "active":CGDisplayIsActive(id) != 0, "online":CGDisplayIsOnline(id) != 0,
+            "asleep":CGDisplayIsAsleep(id) != 0, "keyWindow":window.isKeyWindow,
+            "appActive":NSApp.isActive, "windowVisible":window.isVisible,
+            "viewportOnScreen":!viewport.isEmpty && screen.frame.contains(viewport),
+        ]
+        if #available(macOS 12.0, *) { result["maximumFramesPerSecond"] = screen.maximumFramesPerSecond }
+        return result
+    }
+
     // Use the kernel start time, not the start of XCTest or DOMContentLoaded.
     private func startup(in root: URL, entered: Double) async throws {
         var info = proc_bsdinfo()
@@ -59,7 +76,7 @@ final class Desktop: XCTestCase {
           !!document.querySelector('.composer textarea:not(:disabled)');
         """#
         wk.window?.makeKeyAndOrderFront(nil)
-        if #available(macOS 14.0, *) { NSApp.activate() }
+        let activated = NSApp.isActive || NSRunningApplication.current.activate(options: [])
         for _ in 0..<500 {
             if NSApp.isActive, wk.window?.isKeyWindow == true,
                try await wk.callAsyncJavaScript(ready, arguments: [:],
@@ -68,7 +85,7 @@ final class Desktop: XCTestCase {
                 let keys = try await typeInWindow(wk, world: world, step: ["home": true, "count": 2])
                 let result: [String: Any] = [
                     "pid":getpid(), "created":created, "entered":entered, "step":0,
-                    "ready":restored, "restoring":true, "metrics":keys,
+                    "ready":restored, "restoring":true, "metrics":keys, "display":display(wk),
                     "visible":wk.window?.occlusionState.contains(.visible) ?? false,
                 ]
                 try output(result, at: root.appendingPathComponent("startup.result"))
@@ -77,6 +94,10 @@ final class Desktop: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 8_000_000)
         }
+        let rendered = try await wk.callAsyncJavaScript(ready, arguments: [:],
+            in: nil, contentWorld: world) as? Bool == true
+        try output(["activated":activated, "rendered":rendered, "display":display(wk)],
+                   at: root.appendingPathComponent("startup-failure.json"))
         XCTFail("未见可操作的季度报告项目、待答复信件或前台输入框")
     }
 
@@ -176,6 +197,7 @@ final class Desktop: XCTestCase {
             } catch let error as NSError {
                 result["error"] = error.userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
             }
+            if result["metrics"] != nil { result["display"] = display(wk) }
             try output(result, at: file.appendingPathExtension("result"))
             if action == "finish" { return }
             slot += 1
