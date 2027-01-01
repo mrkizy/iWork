@@ -1,4 +1,4 @@
-//! V-1、V-2、R-5–7 真实会话烟测。在临时仓库里测试启动、工具、加载和取消。
+//! V-1、V-2、R-5–7 真实会话烟测。A-3 用 --catalog 只开空会话，不发送消息。
 use iwork_agent_acp::ade::Adapters;
 use iwork_domain::ade::*;
 use iwork_ports::ade::{AgentPort, Channel, SessionRequest, Signal};
@@ -96,7 +96,21 @@ async fn main() -> Result<()> {
             .unwrap()
             .success()
     );
-    if std::env::args().nth(2).as_deref() == Some("--async-form") {
+    let check = std::env::args().nth(2);
+    if check.as_deref() == Some("--catalog") {
+        let probe = Probe::default();
+        let req = SessionRequest {
+            vendor: provider,
+            cwd: dir.path().into(),
+            ..SessionRequest::default()
+        };
+        adapters.run(req, probe.clone()).await?;
+        assert!(!probe.session.lock().unwrap().is_empty());
+        assert!(probe.text.lock().unwrap().is_empty());
+        assert_eq!(*probe.calls.lock().unwrap(), 0);
+        return Ok(());
+    }
+    if check.as_deref() == Some("--async-form") {
         let p = Probe {
             delayed: true,
             ..Probe::default()

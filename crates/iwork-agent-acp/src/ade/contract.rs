@@ -124,6 +124,7 @@ enum Request {
     Model,
     Effort,
     OtherOption,
+    Quota,
     Prompt,
     Cancel,
 }
@@ -154,6 +155,7 @@ fn shape(message: &Value) -> Option<Request> {
             tag if super::VENDORS.iter().any(|v| v.effort == tag) => Request::Effort,
             _ => Request::OtherOption,
         }),
+        "quota/status" => Some(Request::Quota),
         "session/prompt" => Some(Request::Prompt),
         "session/cancel" => Some(Request::Cancel),
         _ => None,

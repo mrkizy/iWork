@@ -2,6 +2,7 @@
 use super::activity::Activity;
 use super::catalog;
 use super::plans::Plans;
+use super::quota::summary as quota;
 use iwork_domain::ade::{Fault, Result, Usage};
 use iwork_ports::ade::{Channel, Signal};
 use serde_json::Value;
@@ -241,36 +242,6 @@ pub(super) fn activity(u: &Value) -> Option<(String, bool)> {
     Some((format!("{prefix}:{}", u[field].as_str()?), alive))
 }
 
-/// 仅提取额度计量值。通知可能包含其他账户信息，不能存整份载荷。
-fn quota(value: &Value) -> Option<String> {
-    fn collect(v: &Value, out: &mut Vec<String>) {
-        match v {
-            Value::Object(m) => {
-                if let Some(used) = m.get("usedPercent").and_then(Value::as_f64) {
-                    let label = match m.get("meterId").and_then(Value::as_str) {
-                        Some("primary") => "短周期",
-                        Some("secondary") => "长周期",
-                        _ => "额度",
-                    };
-                    out.push(format!("{label}余 {:.0}%", (100. - used).clamp(0., 100.)));
-                }
-                for x in m.values() {
-                    collect(x, out)
-                }
-            }
-            Value::Array(values) => {
-                for x in values {
-                    collect(x, out)
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut items = vec![];
-    collect(value, &mut items);
-    (!items.is_empty()).then(|| items.join(" · "))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +265,16 @@ mod tests {
     fn a3_only_meter_percentages_survive() {
         let raw = json!({"info":"private","meters":[{"meterId":"primary","usedPercent":7.0}]});
         assert_eq!(quota(&raw).unwrap(), "短周期余 93%");
+    }
+
+    #[test]
+    fn a3_quota_uses_the_actual_window_and_ignores_unrelated_numeric_fields() {
+        let raw = json!({"pools":[{"poolId":"private-id","meters":[
+            {"meterId":"primary","window":"P7D","usedPercent":49,"label":"private-title"},
+            {"meterId":"secondary","window":"PT5H","usedPercent":33.1}
+        ]}],"_meta":{"usedPercent":81}});
+        assert_eq!(quota(&raw).unwrap(), "7 天余 51% · 5 小时余 67%");
+        assert!(quota(&json!({"pools":[],"_meta":{"usedPercent":4}})).is_none());
     }
 }
 

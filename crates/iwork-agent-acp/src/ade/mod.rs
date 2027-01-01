@@ -7,9 +7,12 @@ mod images_test;
 mod mcp;
 mod plans;
 mod provider;
+mod quota;
 mod updates;
 mod wake;
 mod wire;
+#[cfg(all(test, unix))]
+mod wire_fixture;
 
 use crate::process::{GRACE_PERIOD, SupervisedProcess};
 use agent_client_protocol::schema::ProtocolVersion;
@@ -75,6 +78,9 @@ impl Adapters {
                     _ = channel.cancelled() => return Err(Fault::new(Code::Cancelled,"配置会话已取消")),
                 }
                 if req.input.is_empty() && req.images.is_empty() {
+                    if req.tools.is_empty() && req.session.is_empty() {
+                        quota::read(&wire, channel.as_ref()).await?;
+                    }
                     return Ok(None);
                 }
                 let content = prompt_content(&mut req, accepts_images)?;

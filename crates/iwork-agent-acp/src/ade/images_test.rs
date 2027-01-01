@@ -1,50 +1,19 @@
 //! 只向原版 SDK 的管道注入请求回复与空闲通知。厂商验收另跑真 CLI。
+use super::wire_fixture::{Fixture, connected};
 use super::*;
-use crate::process::Pipes;
 use serde_json::Value;
-use std::os::fd::OwnedFd;
-use std::sync::Mutex;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
+use tokio::io::AsyncWriteExt;
 const DECLINED: &str = "The current model does not support image input";
 const ORIGINAL: &str = "请核对两个站点\n附件「站点.png」（image/png）：/files/map\n附件「表.txt」（text/plain）：/files/proof";
 
-fn pipe() -> (ChildStdout, ChildStdin) {
-    let (read, write) = std::io::pipe().unwrap();
-    let read = ChildStdout::from_std(OwnedFd::from(read).into()).unwrap();
-    let write = ChildStdin::from_std(OwnedFd::from(write).into()).unwrap();
-    (read, write)
-}
-
-#[derive(Default)]
-struct Notes(Mutex<Vec<Signal>>);
-impl Channel for Notes {
-    async fn signal(&self, s: Signal) -> Result<Value> {
-        self.0.lock().unwrap().push(s);
-        Ok(Value::Null)
-    }
-    async fn cancelled(&self) {
-        std::future::pending().await
-    }
-}
-
 async fn exercise(errors: Vec<Value>, with_image: bool) -> (Result<()>, Vec<Value>, Vec<Signal>) {
-    let (receive, stdin) = pipe();
-    let (stdout, mut send) = pipe();
-    let (read, _writer) = std::io::pipe().unwrap();
-    let stderr = ChildStderr::from_std(OwnedFd::from(read).into()).unwrap();
-    let notes = Arc::new(Notes::default());
-    let wire = wire::connect(
-        Pipes {
-            stdin,
-            stdout,
-            stderr,
-        },
-        notes.clone(),
-        vec![],
-    )
-    .await
-    .unwrap();
+    let Fixture {
+        wire,
+        notes,
+        receive: mut lines,
+        mut send,
+        ..
+    } = connected().await;
     let id = SessionId::new("weather");
     let mut request = SessionRequest {
         vendor: "codex".into(),
@@ -54,19 +23,9 @@ async fn exercise(errors: Vec<Value>, with_image: bool) -> (Result<()>, Vec<Valu
     };
     let content = prompt_content(&mut request, with_image).unwrap();
     let peer = async {
-        let mut lines = BufReader::new(receive).lines();
         let mut received = Vec::new();
         while let Some(line) = lines.next_line().await.unwrap() {
             let call: Value = serde_json::from_str(&line).unwrap();
-            if call["method"] == "initialize" {
-                let init =
-                    InitializeResponse::new(ProtocolVersion::V2, Implementation::new("test", "1"));
-                let response = json!({"jsonrpc":"2.0","id":call["id"],"result":init});
-                send.write_all(format!("{response}\n").as_bytes())
-                    .await
-                    .unwrap();
-                continue;
-            }
             assert_eq!(call["method"], "session/prompt");
             assert_eq!(call["params"]["sessionId"], "weather");
             let mut response = json!({"jsonrpc":"2.0","id":call["id"]});
@@ -91,16 +50,6 @@ async fn exercise(errors: Vec<Value>, with_image: bool) -> (Result<()>, Vec<Valu
         received
     };
     let run = async {
-        let handshake =
-            InitializeRequest::new(ProtocolVersion::V2, Implementation::new("wire-test", "1"));
-        assert!(matches!(
-            wire.cx
-                .send_initialize(handshake)
-                .block_task()
-                .await
-                .unwrap(),
-            InitializeOutcome::Initialized(_)
-        ));
         let result = prompt(
             &wire,
             &id,
