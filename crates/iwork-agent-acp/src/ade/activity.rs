@@ -83,6 +83,16 @@ impl Activity {
         self.pending_start = Some(Instant::now() + Duration::from_secs(90));
     }
 
+    pub(super) fn resume(&mut self) -> Result<()> {
+        if self.complete() != Some(Ok(())) || !self.declined.is_empty() {
+            return Err(Fault::conflict("厂商会话尚未空闲，不能继续下一回合"));
+        }
+        self.idle = false;
+        self.terminal = None;
+        self.expect_turn();
+        Ok(())
+    }
+
     pub(super) fn take_followup(&mut self) -> Option<String> {
         if self.declined.is_empty() || self.complete() != Some(Ok(())) {
             return None;
@@ -149,6 +159,27 @@ fn outcome(reason: &str, error: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn r4_parked_idle_cannot_complete_a_resumed_turn() {
+        let mut w = Activity::default();
+        assert!(w.resume().is_err());
+        idle(&mut w);
+        w.question(&json!(1), &json!({}));
+        assert!(w.resume().is_err());
+        assert!(w.answering(&json!({"id":1,"result":{}})));
+        assert!(w.resume().is_err());
+        w.flushed();
+        assert_eq!(w.complete(), Some(Ok(())));
+        w.resume().unwrap();
+        assert_eq!(w.complete(), None);
+        idle(&mut w);
+        assert_eq!(w.complete(), None);
+        w.notice(&json!({"sessionUpdate":"state_update","state":"running"}));
+        assert_eq!(w.complete(), None);
+        idle(&mut w);
+        assert_eq!(w.complete(), Some(Ok(())));
+    }
     use serde_json::json;
 
     fn idle(w: &mut Activity) {

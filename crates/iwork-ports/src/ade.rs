@@ -63,6 +63,10 @@ pub enum Signal {
 pub trait Channel: Send + Sync + 'static {
     fn signal(&self, signal: Signal) -> impl Future<Output = Result<Value>> + Send;
     fn cancelled(&self) -> impl Future<Output = ()> + Send;
+    /// 仅在回合完全结束后调用。由调度方决定是否保留连接，返回前必须已重新分配名额。
+    fn next_turn(&self) -> impl Future<Output = Result<Option<SessionRequest>>> + Send {
+        std::future::ready(Ok(None))
+    }
 }
 pub trait AgentPort: Send + Sync + 'static {
     fn providers(&self) -> impl Future<Output = Vec<Provider>> + Send;

@@ -21,51 +21,74 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use wire::Wire;
 
 const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 
 impl AgentPort for Adapters {
     async fn providers(&self) -> Vec<Provider> {
         let (a, b) = tokio::join!(self.detect(VENDORS[0]), self.detect(VENDORS[1]));
         vec![a, b]
     }
-    async fn run(&self, req: SessionRequest, channel: impl Channel) -> Result<()> {
+    async fn run(&self, mut req: SessionRequest, channel: impl Channel) -> Result<()> {
+        let channel = Arc::new(channel);
+        while let Some(next) = self.session(req, channel.clone()).await? {
+            req = next;
+        }
+        Ok(())
+    }
+}
+
+impl Adapters {
+    // 只有尚未发给当前进程、需要新连接的请求才可以返回给外层。
+    async fn session<C: Channel>(
+        &self,
+        mut req: SessionRequest,
+        channel: Arc<C>,
+    ) -> Result<Option<SessionRequest>> {
         let vendor = vendor(&req.vendor)?;
         let collision = self.check_collision(vendor, &req.cwd).await?;
         let launch = self.launch(vendor)?;
         let (process, pipes) = SupervisedProcess::spawn(&launch)
             .map_err(|e| Fault::unavailable(format!("启动适配器失败，{e}")))?;
-        let channel = Arc::new(channel);
         let wire = wire::connect(pipes, channel.clone(), req.tools.clone()).await?;
         if let Some(waited) = collision {
             wake::record(wire.connection, "collision", waited.as_micros() as u64);
         }
         let mut failure = wire.updates.problem.subscribe();
         let work = async {
+            let mut deadline = Instant::now() + OPEN_TIMEOUT;
             let (id, accepts_images) = tokio::select! {
-                opened = timeout(Duration::from_secs(90), open(&wire, vendor, &req, channel.as_ref())) =>
+                opened = timeout_at(deadline, open(&wire, vendor, &req)) =>
                     opened.map_err(|_| Fault::unavailable("建立厂商会话超时"))??,
                 _ = channel.cancelled() => return Err(Fault::new(Code::Cancelled,"建立会话已取消")),
             };
-            if req.input.is_empty() && req.images.is_empty() {
-                return Ok(());
-            }
-            let run = prompt(&wire, &id, prompt_content(req, accepts_images)?);
-            tokio::pin!(run);
-            tokio::select! {
-                biased;
-                r=&mut run=>r,
-                _=channel.cancelled()=>{
-                    wire.updates.cancelling.store(true, Ordering::Release);
-                    process.record().await;
-                    if wire.cx.send_notification(CancelSessionNotification::new(id.clone())).is_err(){
-                        tracing::warn!("adapter closed before cancellation");
-                    }
-                    let _=timeout(GRACE_PERIOD,&mut run).await;
-                    Err(Fault::new(Code::Cancelled,"任务已取消"))
+            loop {
+                let setup = configure(&wire, vendor, &req, channel.as_ref(), &id, accepts_images);
+                tokio::select! {
+                    result = timeout_at(deadline, setup) =>
+                        result.map_err(|_| Fault::unavailable("确认厂商会话选项超时"))??,
+                    _ = channel.cancelled() => return Err(Fault::new(Code::Cancelled,"配置会话已取消")),
                 }
+                if req.input.is_empty() && req.images.is_empty() {
+                    return Ok(None);
+                }
+                let content = prompt_content(&mut req, accepts_images)?;
+                run_prompt(&wire, &id, content, channel.as_ref(), &process).await?;
+                let next = tokio::select! {
+                    result = channel.next_turn() => result?,
+                    _ = channel.cancelled() => None,
+                };
+                let Some(next) = next else {
+                    return Ok(None);
+                };
+                if !compatible(&req, &next, id.0.as_ref()) {
+                    return Ok(Some(next));
+                }
+                req = next;
+                deadline = Instant::now() + OPEN_TIMEOUT;
             }
         };
         let result = tokio::select! {
@@ -88,6 +111,41 @@ impl AgentPort for Adapters {
     }
 }
 
+fn compatible(current: &SessionRequest, next: &SessionRequest, session: &str) -> bool {
+    !session.is_empty()
+        && next.session == session
+        && current.vendor == next.vendor
+        && current.cwd == next.cwd
+        && current.model == next.model
+        && current.effort == next.effort
+        && current.prompt == next.prompt
+        && current.tools == next.tools
+}
+
+async fn run_prompt(
+    wire: &Wire,
+    id: &SessionId,
+    content: Vec<ContentBlock>,
+    channel: &impl Channel,
+    process: &SupervisedProcess,
+) -> Result<()> {
+    let run = prompt(wire, id, content);
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        r=&mut run=>r,
+        _=channel.cancelled()=>{
+            wire.updates.cancelling.store(true, Ordering::Release);
+            process.record().await;
+            if wire.cx.send_notification(CancelSessionNotification::new(id.clone())).is_err(){
+                tracing::warn!("adapter closed before cancellation");
+            }
+            let _=timeout(GRACE_PERIOD,&mut run).await;
+            Err(Fault::new(Code::Cancelled,"任务已取消"))
+        }
+    }
+}
+
 fn protocol(method: &'static str) -> impl Fn(agent_client_protocol::Error) -> Fault {
     move |err| {
         let description = err.to_string().to_lowercase();
@@ -106,12 +164,7 @@ fn protocol(method: &'static str) -> impl Fn(agent_client_protocol::Error) -> Fa
     }
 }
 
-async fn open<C: Channel>(
-    wire: &Wire,
-    v: Vendor,
-    req: &SessionRequest,
-    channel: &C,
-) -> Result<(SessionId, bool)> {
+async fn open(wire: &Wire, v: Vendor, req: &SessionRequest) -> Result<(SessionId, bool)> {
     let cx = &wire.cx;
     let caps = ClientCapabilities::new()
         .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()));
@@ -157,7 +210,7 @@ async fn open<C: Channel>(
         }
         vec![McpServer::Acp(McpServerAcp::new(mcp::SERVER, mcp::SERVER))]
     };
-    let (id, options) = if req.session.is_empty() {
+    let id = if req.session.is_empty() {
         let new = NewSessionRequest::new(req.cwd.clone())
             .mcp_servers(servers)
             .system_prompt(prompt);
@@ -166,27 +219,44 @@ async fn open<C: Channel>(
             .block_task()
             .await
             .map_err(protocol("session/new"))?;
-        (response.session_id, response.config_options)
+        response.session_id
     } else {
         let id = SessionId::new(req.session.clone());
         let load = ResumeSessionRequest::new(id.clone(), req.cwd.clone())
             .mcp_servers(servers)
             .system_prompt(prompt);
-        let response = cx
-            .send_request(load)
+        cx.send_request(load)
             .block_task()
             .await
             .map_err(protocol("session/resume"))?;
-        (id, response.config_options)
+        id
     };
-    let mut current = json!(options);
+    let images = caps
+        .prompt
+        .as_ref()
+        .and_then(|p| p.image.as_ref())
+        .is_some();
+    Ok((id, images))
+}
+
+async fn configure(
+    wire: &Wire,
+    v: Vendor,
+    req: &SessionRequest,
+    channel: &impl Channel,
+    id: &SessionId,
+    images: bool,
+) -> Result<()> {
+    // 第一项必为权限模式，以最后一次写入后返回的实际配置为准。
+    let mut current = serde_json::Value::Null;
     for (key, value) in config(v, req) {
         let option = SetSessionConfigOptionRequest::new(
             id.clone(),
             key,
             SessionConfigOptionValue::id(value.to_owned()),
         );
-        let answer = cx
+        let answer = wire
+            .cx
             .send_request(option)
             .block_task()
             .await
@@ -208,11 +278,6 @@ async fn open<C: Channel>(
         .await
         .map_err(|_| Fault::unavailable("iwork 协作工具未加载，请检查同名 MCP 或 CLI 版本"))?;
     }
-    let images = caps
-        .prompt
-        .as_ref()
-        .and_then(|p| p.image.as_ref())
-        .is_some();
     channel
         .signal(Signal::Started {
             session: id.0.to_string(),
@@ -224,7 +289,7 @@ async fn open<C: Channel>(
             images,
         })
         .await?;
-    Ok((id, images))
+    Ok(())
 }
 
 /// 设置模式没有可选分支。仅在任务显式指定时才设置其他值。
@@ -247,13 +312,16 @@ fn verify_config(v: Vendor, req: &SessionRequest, current: &serde_json::Value) -
     Ok(())
 }
 
-fn prompt_content(request: SessionRequest, accepts_images: bool) -> Result<Vec<ContentBlock>> {
+fn prompt_content(request: &mut SessionRequest, accepts_images: bool) -> Result<Vec<ContentBlock>> {
     if !accepts_images && !request.images.is_empty() && request.input.trim().is_empty() {
         return Err(Fault::invalid("当前厂商不接受图片，且缺少文件路径"));
     }
-    let mut content = vec![ContentBlock::Text(TextContent::new(request.input))];
+    let mut content = vec![ContentBlock::Text(TextContent::new(std::mem::take(
+        &mut request.input,
+    )))];
+    let images = std::mem::take(&mut request.images);
     if accepts_images {
-        for (mime, data) in request.images {
+        for (mime, data) in images {
             content.push(ContentBlock::Image(ImageContent::new(
                 STANDARD.encode(data),
                 mime,
@@ -264,7 +332,11 @@ fn prompt_content(request: SessionRequest, accepts_images: bool) -> Result<Vec<C
 }
 
 async fn prompt(wire: &Wire, id: &SessionId, mut content: Vec<ContentBlock>) -> Result<()> {
-    wire.updates.begin(id.0.as_ref());
+    if wire.updates.live.load(Ordering::Acquire) {
+        wire.updates.resume()?;
+    } else {
+        wire.updates.begin(id.0.as_ref());
+    }
     loop {
         let turn = PromptRequest::new(id.clone(), content);
         wire.cx
@@ -285,6 +357,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn v2_v4_r4_only_reuse_the_same_session_and_execution_settings() {
+        let before = SessionRequest {
+            vendor: "engine".into(),
+            cwd: "/a".into(),
+            prompt: "guide".into(),
+            tools: vec![json!({"name":"tools"})],
+            ..Default::default()
+        };
+        let next = SessionRequest {
+            session: "session".into(),
+            input: "answer".into(),
+            images: vec![("image/png".into(), vec![1])],
+            ..before.clone()
+        };
+        assert!(compatible(&before, &next, "session"));
+        assert!(!compatible(&before, &before, ""));
+        for changed in [
+            SessionRequest {
+                session: "other".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                vendor: "other".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                cwd: "/b".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                model: "changed".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                effort: "changed".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                prompt: "different".into(),
+                ..next.clone()
+            },
+            SessionRequest {
+                tools: vec![],
+                ..next.clone()
+            },
+        ] {
+            assert!(!compatible(&before, &changed, "session"));
+        }
+    }
+
+    #[test]
     fn ac33_a2_image_blocks_are_supplemental_to_the_path() {
         let request = || SessionRequest {
             input: "原文\n附件「图.png」（image/png）：/data/attachments/image".into(),
@@ -292,7 +415,7 @@ mod tests {
             ..Default::default()
         };
         for supported in [true, false] {
-            let parts = prompt_content(request(), supported).unwrap();
+            let parts = prompt_content(&mut request(), supported).unwrap();
             let content = serde_json::to_value(&parts).unwrap();
             assert_eq!(content[0]["text"], request().input);
             if supported {
@@ -304,7 +427,7 @@ mod tests {
         }
         let mut missing = request();
         missing.input.clear();
-        assert!(prompt_content(missing, false).is_err());
+        assert!(prompt_content(&mut missing, false).is_err());
     }
 
     #[test]

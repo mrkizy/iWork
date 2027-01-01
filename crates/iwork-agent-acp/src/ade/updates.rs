@@ -38,6 +38,12 @@ impl Updates {
         self.live.store(true, Ordering::Release);
     }
 
+    pub(super) fn resume(&self) -> Result<()> {
+        let mut result = Ok(());
+        self.work.send_modify(|activity| result = activity.resume());
+        result
+    }
+
     pub(super) fn live_root(&self, params: &Value) -> bool {
         self.live.load(Ordering::Acquire)
             && self.root.get().is_some_and(|id| params["sessionId"] == *id)
