@@ -70,8 +70,9 @@ export function ComposerRuntime(p: {
         : "用于总入口和分派的新任务。追加到已有任务时沿用该任务的选择。";
   return (
     <div class="runtime-options">
-      <label class="runtime-option" title={vendorHint()}>
+      <label class="iw-pill--model" title={vendorHint()}>
         <select
+          class="iw-pill__text"
           aria-label="输入框厂商"
           value={r.choice().vendor}
           disabled={p.disabled || locked()}
@@ -104,8 +105,9 @@ export function ComposerRuntime(p: {
           <Icon name="chevronDown" size={13} />
         </Show>
       </label>
-      <label class="runtime-option" title={r.choice().model || (r.task() ? "下个回合生效" : "选择模型")}>
+      <label class="iw-pill--model" title={r.choice().model || (r.task() ? "下个回合生效" : "选择模型")}>
         <select
+          class="iw-pill__text"
           aria-label="输入框模型"
           value={r.choice().model}
           disabled={p.disabled || !r.provider()?.available || (!r.models().length && !r.choice().model)}

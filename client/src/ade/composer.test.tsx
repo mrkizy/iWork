@@ -28,6 +28,10 @@ it("O-1 O-5 V-1 A-2 A-3：输入框就地选厂商和模型，保留附件、草
   const b = sample();
   b.settings.vendor = "claude";
   const { drop, call } = display(b);
+  for (const box of [vendorBox(), modelBox()]) {
+    expect(box).toHaveClass("iw-pill__text");
+    expect(box.closest("label")).toHaveClass("iw-pill--model");
+  }
   const input = screen.getByLabelText("说出想法");
   const text = " 逐字保留\n草稿 ";
   const file = { id: "f", name: "附件.txt", size: 3, mime: "text/plain", sha256: "abc" };
