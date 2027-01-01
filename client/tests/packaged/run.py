@@ -116,7 +116,7 @@ def crash(root):
             print(json.dumps(result), file=log)
 
 
-def launch(root, source=APP):
+def stage(root, source=APP):
     """Requires a fresh directory. Never targets a user's existing application or database."""
     os.umask(0o077)
     root.mkdir()
@@ -157,7 +157,20 @@ def launch(root, source=APP):
     if any(hashlib.sha256((source / "Contents/MacOS" / name).read_bytes()).hexdigest() != digest
            for name, digest in hashes.items()):
         raise RuntimeError("测试副本和原包程序摘要不一致")
-    spec = build(root, app_id)
+    return build(root, app_id), binary
+
+
+def exercise(root, spec, name):
+    subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", spec,
+                    "-destination", "platform=macOS", "-parallel-testing-enabled", "NO",
+                    "-test-timeouts-enabled", "NO", "-resultBundlePath", root / name],
+                   cwd=root, check=True)
+
+
+def launch(root, source=APP):
+    spec, binary = stage(root, source)
+    fault_test = (root / "allow-fault-test").is_file()
+    reopen_test = (root / "allow-reopen-test").is_file()
     (root / "start").write_text(datetime.datetime.now(datetime.timezone.utc).isoformat())
     env = dict(os.environ, IWORK_DATA_DIR=str(root / "data"), IWORK_WORK_ROOT=str(root / "work"))
     with open(root / "daemon.log", "w") as log:
@@ -173,13 +186,7 @@ def launch(root, source=APP):
             time.sleep(0.1)
         else:
             raise TimeoutError("等待后台超时")
-        def exercise(name):
-            subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", spec,
-                            "-destination", "platform=macOS", "-parallel-testing-enabled", "NO",
-                            "-test-timeouts-enabled", "NO", "-resultBundlePath", root / name],
-                           cwd=root, check=True)
-
-        exercise("Tests.xcresult")
+        exercise(root, spec, "Tests.xcresult")
         if reopen_test:
             # 不关后台，不复制数据库。新客户端从 1 开始读取自己的操作，不重放前一次的按键。
             for name in ("steps", "heartbeat.json", "client.pid"):
@@ -190,7 +197,7 @@ def launch(root, source=APP):
                 if daemon.poll() is not None:
                     raise RuntimeError("退出桌面后后台也已退出")
                 if (root / "request-reopen").is_file():
-                    exercise("Reopened.xcresult")
+                    exercise(root, spec, "Reopened.xcresult")
                     break
                 time.sleep(0.1)
             else:

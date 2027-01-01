@@ -14,15 +14,16 @@ final class Desktop: XCTestCase {
         return nil
     }
 
-    private func waitForWindow() async throws -> WKWebView {
-        for _ in 0..<160 {
+    private func waitForWindow(measuring: Bool = false) async throws -> WKWebView {
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        while ProcessInfo.processInfo.systemUptime < deadline {
             for window in NSApp.windows {
                 if let view = window.contentView, let wk = webView(in: view),
                    wk.url?.scheme == "tauri" && !wk.isLoading {
                     return wk
                 }
             }
-            try await Task.sleep(nanoseconds: 125_000_000)
+            try await Task.sleep(nanoseconds: measuring ? 8_000_000 : 125_000_000)
         }
         throw NSError(domain: "No loaded iWork window", code: 1)
     }
@@ -40,7 +41,47 @@ final class Desktop: XCTestCase {
             .write(to: url, options: .atomic)
     }
 
+    // Use the kernel start time, not the start of XCTest or DOMContentLoaded.
+    private func startup(in root: URL, entered: Double) async throws {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, size) == size else {
+            return XCTFail("没有此测试进程的启动时间")
+        }
+        let created = Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000
+        let wk = try await waitForWindow(measuring: true)
+        let world = WKContentWorld.world(name: "iWorkDesktopTests")
+        let ready = #"""
+        const menu = document.querySelector('.sidebar');
+        return !document.hidden && !!menu && menu.innerText.includes('后台已连接') &&
+          menu.querySelector('.count')?.innerText.trim() === '428' &&
+          menu.querySelector('.side-projects')?.innerText.includes('季度报告') &&
+          !!document.querySelector('.composer textarea:not(:disabled)');
+        """#
+        wk.window?.makeKeyAndOrderFront(nil)
+        if #available(macOS 14.0, *) { NSApp.activate() }
+        for _ in 0..<500 {
+            if NSApp.isActive, wk.window?.isKeyWindow == true,
+               try await wk.callAsyncJavaScript(ready, arguments: [:],
+                    in: nil, contentWorld: world) as? Bool == true {
+                let restored = Date().timeIntervalSince1970
+                let keys = try await typeInWindow(wk, world: world, step: ["home": true, "count": 2])
+                let result: [String: Any] = [
+                    "pid":getpid(), "created":created, "entered":entered, "step":0,
+                    "ready":restored, "restoring":true, "metrics":keys,
+                    "visible":wk.window?.occlusionState.contains(.visible) ?? false,
+                ]
+                try output(result, at: root.appendingPathComponent("startup.result"))
+                try await screenshot(wk, at: root.appendingPathComponent("startup.png"))
+                return
+            }
+            try await Task.sleep(nanoseconds: 8_000_000)
+        }
+        XCTFail("未见可操作的季度报告项目、待答复信件或前台输入框")
+    }
+
     func testApplication() async throws {
+        let entered = Date().timeIntervalSince1970
         let env = ProcessInfo.processInfo.environment
         let root = URL(fileURLWithPath: try XCTUnwrap(env["IWORK_TEST_RUN"])).resolvingSymlinksInPath()
         let host = Bundle.main.bundleURL.resolvingSymlinksInPath()
@@ -57,6 +98,10 @@ final class Desktop: XCTestCase {
               samePath(env["IWORK_DATA_DIR"], "data"),
               samePath(env["IWORK_WORK_ROOT"], "work")
         else { return XCTFail("The test must use an isolated iWork installation: \(host.path), \(root.path), \(Bundle.main.bundleIdentifier ?? "-")") }
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("startup-check").path) {
+            try await startup(in: root, entered: entered)
+            return
+        }
         let bridge = root.appendingPathComponent("steps")
         let source = try String(contentsOf: Bundle(for: Desktop.self)
             .url(forResource: "page", withExtension: "js")!, encoding: .utf8)
