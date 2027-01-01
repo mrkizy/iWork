@@ -194,9 +194,9 @@ impl Adapters {
         Ok(())
     }
 
-    pub async fn check_collision(&self, v: Vendor, cwd: &Path) -> Result<()> {
+    pub(super) async fn check_collision(&self, v: Vendor, cwd: &Path) -> Result<Option<Duration>> {
         if v.id != "codex" {
-            return Ok(());
+            return Ok(None);
         }
         let cli = find_cli(v.id).ok_or_else(|| Fault::unavailable("Codex 不可用"))?;
         let mut cmd = Command::new(&cli);
@@ -207,17 +207,20 @@ impl Adapters {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if timeout(Duration::from_secs(12), cmd.status())
+        let failed = |e| Fault::unavailable(format!("检测 MCP 重名失败，{e}"));
+        let mut child = cmd.spawn().map_err(failed)?;
+        let start = super::wake::enabled().then(std::time::Instant::now);
+        if timeout(Duration::from_secs(12), child.wait())
             .await
             .map_err(|_| Fault::unavailable("检测 MCP 重名超时"))?
-            .map_err(|e| Fault::unavailable(format!("检测 MCP 重名失败，{e}")))?
+            .map_err(failed)?
             .success()
         {
             return Err(Fault::conflict(
                 "Codex 已配置名为 iwork 的 MCP，无法挂载同名协作工具",
             ));
         }
-        Ok(())
+        Ok(start.map(|time| time.elapsed()))
     }
 }
 

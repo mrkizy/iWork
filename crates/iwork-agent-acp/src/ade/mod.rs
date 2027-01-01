@@ -6,6 +6,7 @@ mod mcp;
 mod plans;
 mod provider;
 mod updates;
+mod wake;
 mod wire;
 
 use crate::process::{GRACE_PERIOD, SupervisedProcess};
@@ -32,12 +33,15 @@ impl AgentPort for Adapters {
     }
     async fn run(&self, req: SessionRequest, channel: impl Channel) -> Result<()> {
         let vendor = vendor(&req.vendor)?;
-        self.check_collision(vendor, &req.cwd).await?;
+        let collision = self.check_collision(vendor, &req.cwd).await?;
         let launch = self.launch(vendor)?;
         let (process, pipes) = SupervisedProcess::spawn(&launch)
             .map_err(|e| Fault::unavailable(format!("启动适配器失败，{e}")))?;
         let channel = Arc::new(channel);
         let wire = wire::connect(pipes, channel.clone(), req.tools.clone()).await?;
+        if let Some(waited) = collision {
+            wake::record(wire.connection, "collision", waited.as_micros() as u64);
+        }
         let mut failure = wire.updates.problem.subscribe();
         let work = async {
             let (id, accepts_images) = tokio::select! {

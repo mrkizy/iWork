@@ -1,5 +1,5 @@
 //! 复用 SDK 的请求派发。适配器还会发出 SDK 没有建模的后台活动通知，按线上顺序先消费通知。
-use super::{contract, mcp, updates::Updates};
+use super::{contract, mcp, updates::Updates, wake};
 use crate::frame::read_frame;
 use crate::process::Pipes;
 use agent_client_protocol::v2::{ConnectionTo, schema::*};
@@ -36,6 +36,14 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
         (BufReader::new(stdout), updates.clone(), channel.clone()),
         move |(mut reader, state, channel)| async move {
             loop {
+                let waiting = if let Some(meter) = state.wake.setup(&state.live) {
+                    match wake::first_byte(&mut reader).await {
+                        Ok(window) => Some((meter, window)),
+                        Err(error) => return Some((Err(error), (reader, state, channel))),
+                    }
+                } else {
+                    None
+                };
                 let result = read_frame(&mut reader, super::FRAME_LIMIT).await;
                 let arrived = timing.then(std::time::SystemTime::now);
                 let line = match result {
@@ -44,6 +52,9 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
                     Err(error) => return Some((Err(error), (reader, state, channel))),
                 };
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if let Some((meter, window)) = waiting {
+                        meter.incoming(connection, &v, window);
+                    }
                     if v.get("id").is_none()
                         && let Some(method) = v["method"].as_str()
                     {
@@ -69,8 +80,12 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
             w.write_all(line.as_bytes()).await?;
             w.write_all(b"\n").await?;
             w.flush().await?;
+            if let Some(meter) = state.wake.setup(&state.live) {
+                meter.outgoing(&line);
+            }
             contract::sent(connection, &line);
             if tracked {
+                wake::record(connection, "form", 0);
                 state.flushed();
             }
             Ok::<_, std::io::Error>((w, state))

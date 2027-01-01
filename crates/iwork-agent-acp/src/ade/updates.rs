@@ -11,6 +11,7 @@ use tokio::sync::watch;
 
 #[derive(Default)]
 pub struct Updates {
+    pub(super) wake: super::wake::Meter,
     pub live: AtomicBool,
     pub ready: AtomicBool,
     pub cancelling: AtomicBool,
