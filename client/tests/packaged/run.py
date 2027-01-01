@@ -38,6 +38,7 @@ def build(root, app_id):
     resources.mkdir()
     shutil.copy(HERE / "page.js", resources)
     shutil.copy(HERE / "measure.js", resources)
+    shutil.copy(HERE / "stream.js", resources)
     write_plist(contents / "Info.plist", CFBundleIdentifier="dev.iwork.ade.tests",
                 CFBundleName="DesktopTests", CFBundlePackageType="BNDL", CFBundleVersion="1",
                 CFBundleShortVersionString="1.0", CFBundleExecutable=exe.name)

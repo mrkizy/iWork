@@ -1,5 +1,5 @@
 //! 复用 SDK 的请求派发。适配器还会发出 SDK 没有建模的后台活动通知，按线上顺序先消费通知。
-use super::{mcp, updates::Updates};
+use super::{contract, mcp, updates::Updates};
 use crate::frame::read_frame;
 use crate::process::Pipes;
 use agent_client_protocol::v2::{ConnectionTo, schema::*};
@@ -30,11 +30,14 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
         }
     });
     let updates = Arc::new(Updates::default());
+    let connection = contract::next();
+    let timing = contract::timing_enabled();
     let incoming = futures::stream::unfold(
         (BufReader::new(stdout), updates.clone(), channel.clone()),
-        |(mut reader, state, channel)| async move {
+        move |(mut reader, state, channel)| async move {
             loop {
                 let result = read_frame(&mut reader, super::FRAME_LIMIT).await;
+                let arrived = timing.then(std::time::SystemTime::now);
                 let line = match result {
                     Ok(Some(line)) => line,
                     Ok(None) => return None,
@@ -44,6 +47,9 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
                     if v.get("id").is_none()
                         && let Some(method) = v["method"].as_str()
                     {
+                        if let Some(at) = arrived {
+                            contract::received(connection, at, &state, method, &v["params"]);
+                        }
                         if let Err(e) = state.notice(method, &v["params"], channel.as_ref()).await {
                             state.problem.send_replace(Some(e));
                         }
@@ -56,7 +62,6 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
             }
         },
     );
-    let connection = super::contract::next();
     let outgoing = futures::sink::unfold(
         (stdin, updates.clone()),
         move |(mut w, state), line: String| async move {
@@ -64,7 +69,7 @@ pub async fn connect<C: Channel>(pipes: Pipes, channel: Arc<C>, tools: Vec<Value
             w.write_all(line.as_bytes()).await?;
             w.write_all(b"\n").await?;
             w.flush().await?;
-            super::contract::sent(connection, &line);
+            contract::sent(connection, &line);
             if tracked {
                 state.flushed();
             }

@@ -37,6 +37,11 @@ impl Updates {
         self.live.store(true, Ordering::Release);
     }
 
+    pub(super) fn live_root(&self, params: &Value) -> bool {
+        self.live.load(Ordering::Acquire)
+            && self.root.get().is_some_and(|id| params["sessionId"] == *id)
+    }
+
     pub fn request(&self, message: &Value) {
         if message["method"] == "elicitation/create"
             && message.get("id").is_some()

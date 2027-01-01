@@ -62,6 +62,8 @@ final class Desktop: XCTestCase {
             .url(forResource: "page", withExtension: "js")!, encoding: .utf8)
         let measure = try String(contentsOf: Bundle(for: Desktop.self)
             .url(forResource: "measure", withExtension: "js")!, encoding: .utf8)
+        let stream = try String(contentsOf: Bundle(for: Desktop.self)
+            .url(forResource: "stream", withExtension: "js")!, encoding: .utf8)
         let wk = try await waitForWindow()
         let world = WKContentWorld.world(name: "iWorkDesktopTests")
         let start = ProcessInfo.processInfo.systemUptime
@@ -88,7 +90,11 @@ final class Desktop: XCTestCase {
             let action = step["op"] as? String
             var result: [String: Any] = ["elapsed":elapsed, "time":Date().timeIntervalSince1970, "step":slot]
             do {
-                if action == "native-typing" {
+                if action == "stream-start" || action == "stream-end" {
+                    result["metrics"] = try await wk.callAsyncJavaScript(stream, arguments: ["step":step],
+                                                                        in: nil, contentWorld: world)
+                    result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false
+                } else if action == "native-typing" {
                     result["metrics"] = try await typeInWindow(wk, world: world, step: step)
                     result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false
                 } else if action == "measure" || action == "metrics" {
