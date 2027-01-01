@@ -1,10 +1,28 @@
 import { fireEvent, screen, waitFor, within } from "@solidjs/testing-library";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { sample, display, click, task } from "./test-kit";
 
 const vendorBox = () => screen.getByRole("combobox", { name: "输入框厂商" });
 const modelBox = () => screen.getByRole("combobox", { name: "输入框模型" });
 const choose = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
+
+it.each([true, false])("O-1：内容自适应可用=%s，长文本能伸缩，原生自适应时不强制量高", (supported) => {
+  vi.stubGlobal("CSS", { ...window.CSS, supports: () => supported });
+  try {
+    display();
+    const input = screen.getByLabelText("说出想法");
+    const read = vi.fn(() => 520);
+    Object.defineProperty(input, "scrollHeight", { get: read });
+    fireEvent.input(input, { target: { value: "新行\n".repeat(20) } });
+    expect(input.style.height).toBe(supported ? "" : "200px");
+    read.mockReturnValue(73);
+    fireEvent.input(input, { target: { value: "短句" } });
+    expect(input.style.height).toBe(supported ? "" : "73px");
+    expect(read).toHaveBeenCalledTimes(supported ? 0 : 2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("O-1 O-5 V-1 A-2 A-3：输入框就地选厂商和模型，保留附件、草稿与全局设置", async () => {
   const b = sample();

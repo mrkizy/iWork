@@ -26,7 +26,8 @@
 .zoom {position:absolute;right:20px;bottom:19px;display:flex;align-items:center;background:var(--surf);border:1px solid var(--bd);border-radius:var(--r-lg);box-shadow:var(--shadow-seg);padding:5px;gap:5px}
 .zoom>button:nth-child(2) {font-variant-numeric:tabular-nums;text-align:center;min-width:45px;font-size:var(--fs-sm2)}
 .drawer-scrim {position:absolute;inset:0;display:flex;justify-content:flex-end;background:color-mix(in srgb,var(--scrim) 55%, transparent);z-index:30}
-.drawer {display:flex;flex-direction:column;width:min(640px,94%);background:var(--bg);border-left:1px solid var(--bd);box-shadow:var(--shadow-dialog);min-height:0}
+.drawer {position:relative;display:flex;flex-direction:column;width:min(640px,94%);background:var(--bg);border-left:1px solid var(--bd);min-height:0}
+.drawer::before {content:"";pointer-events:none;position:absolute;inset:0 100% 0 auto;width:54px;background:linear-gradient(90deg,transparent,rgba(0,0,0,.02) 35%,rgba(0,0,0,.1))}
 .drawer-top {padding:17px 23px 12px}
 .drawer-top h2 {margin:7px 0 16px;overflow-wrap:anywhere;user-select:text}
 .drawer .tabs {padding:0 22px;border-bottom:1px solid var(--bd);display:flex;gap:22px;flex:none}
@@ -38,7 +39,8 @@
 .facts {display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px 10px;color:var(--tx2);font-size:var(--fs-sm2)}
 .facts dt {color:var(--tx3)}
 .facts dd {white-space:pre-wrap}
-.detail-compose {padding:10px 20px 16px}
+.detail-compose {padding:10px 20px 16px;contain:layout}
+.detail-compose .composer {box-shadow:none}
 .delivery+.delivery {margin-top:26px;padding-top:24px;border-top:1px solid var(--bd)}
 .timeline-row {margin-bottom:17px}
 .timeline-row .row {margin-bottom:7px;font-size:var(--fs-sm2)}

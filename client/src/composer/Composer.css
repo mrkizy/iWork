@@ -12,6 +12,8 @@
 .composer:focus-within {border-color:color-mix(in srgb,var(--brand) 44%,var(--bd));box-shadow:0 4px 24px color-mix(in srgb,var(--tx) 7%,transparent)}
 .composer textarea {width:100%;background:transparent;border:0;outline:none;resize:none;font:inherit;font-size:var(--fs-body);color:var(--tx);padding:3px 5px;min-height:54px;line-height:var(--lh-body);display:block;}
 .composer textarea::placeholder{color:var(--tx3)}
+.composer textarea {field-sizing:content;max-height:200px}
+.home .composer textarea {min-height:max(54px,calc(3lh + 6px))}
 .composer .files{margin:0 4px 9px}
 .composer-tools {display:flex;align-items:center;gap:8px;margin-top:6px;}
 .iw-send { appearance:none; border:0; }

@@ -1,6 +1,38 @@
 import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { it, expect } from "vitest";
 import { sample, task, display, click } from "./test-kit";
+import { CARD, canvasBounds, forest, layout, visible } from "./layout";
+
+it("T-1：多次缩放复用仍覆盖视口的缓冲区，任意移动不漏掉相交卡片", () => {
+  const rows = [task(1)];
+  for (let n = 2; n <= 500; n++) rows.push(task(n, { parent: "t1", root: "t1", depth: 2 }));
+  const scene = layout(forest(rows, []).get("t1")!, new Map());
+  const centered = (scale: number) => ({ x: 0, y: (scene.height * scale) / 2 - 340, w: 780, h: 680 });
+  let area = canvasBounds(scene, centered(1), 1);
+  expect(canvasBounds(scene, centered(0.98), 0.98, area)).toBe(area);
+  let reused = 0;
+  for (let n = 0; n < 300; n++) {
+    const scale = 0.25 + (n % 36) * 0.05;
+    const box = centered(scale);
+    if (n % 16 === 0) box.y = (scene.height * scale - box.h) * ((n % 11) / 10);
+    const next = canvasBounds(scene, box, scale, area);
+    if (area === next) reused++;
+    area = next;
+    const keys = new Set(visible(scene, area));
+    for (const row of scene.nodes) {
+      if (
+        row.y * scale <= box.y + box.h &&
+        (row.y + CARD.height) * scale >= box.y &&
+        row.x * scale <= box.x + box.w &&
+        (row.x + CARD.width) * scale >= box.x
+      ) {
+        expect(keys.has(row)).toBe(true);
+      }
+    }
+    expect(area.h).toBeLessThanOrEqual(box.h / scale + CARD.dy * 7);
+  }
+  expect(reused).toBeGreaterThan(140);
+});
 
 it("T-1：缩放 500 个节点，滚动条覆盖全图，连线和卡片只绘制视口附近", async () => {
   const b = sample(1);

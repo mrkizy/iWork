@@ -75,9 +75,22 @@ export function ellipsisUsage(value: number) {
       ? (value / 1000).toFixed(1) + "k"
       : String(value);
 }
-type Box = { x: number; y: number; w: number; h: number };
-export function canvasBounds(layout: Layout, box: Box, zoom: number): Box {
+export type Box = { x: number; y: number; w: number; h: number };
+export function canvasBounds(layout: Layout, box: Box, zoom: number, previous?: Box): Box {
   const { dx, dy } = CARD;
+  // 保留半格余量，防止缩放边界抖动。若放大后两侧合计多画了六格，重新收紧。
+  if (
+    previous &&
+    previous.w <= box.w / zoom + 6 * dx &&
+    previous.h <= box.h / zoom + 6 * dy &&
+    previous.x + previous.w <= layout.width &&
+    previous.y + previous.h <= layout.height &&
+    previous.x <= Math.max(0, box.x / zoom - dx / 2) &&
+    previous.y <= Math.max(0, box.y / zoom - dy / 2) &&
+    previous.x + previous.w >= Math.min(layout.width, (box.x + box.w) / zoom + dx / 2) &&
+    previous.y + previous.h >= Math.min(layout.height, (box.y + box.h) / zoom + dy / 2)
+  )
+    return previous;
   const x = Math.max(0, Math.floor(box.x / zoom / dx - 1) * dx);
   const y = Math.max(0, Math.floor(box.y / zoom / dy - 1) * dy);
   const right = Math.min(layout.width, Math.ceil((box.x + box.w) / zoom / dx + 1) * dx);

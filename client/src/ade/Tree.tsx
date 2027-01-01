@@ -13,6 +13,7 @@ import {
   canvasBounds,
   connectors,
   visible,
+  type Box,
   type NodeInfo,
   type Positioned,
 } from "./layout";
@@ -225,7 +226,7 @@ function Canvas(p: { root: NodeInfo; nodes: Map<string, NodeInfo> }) {
   const [zoom, scale] = createSignal(1);
   const [box, measure] = createSignal({ x: 0, y: 0, w: 880, h: 680 });
   const scene = createMemo(() => layout(p.root, folds()));
-  const bounds = createMemo(() => canvasBounds(scene(), box(), zoom()), undefined, {
+  const bounds = createMemo((last?: Box) => canvasBounds(scene(), box(), zoom(), last), undefined, {
     equals: (a, b) => !!a && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h,
   });
   const path = createMemo(() => connectors(scene().links, bounds()));
@@ -330,11 +331,9 @@ function Canvas(p: { root: NodeInfo; nodes: Map<string, NodeInfo> }) {
           <div
             class="scene"
             style={{
-              left: bounds().x * zoom() + "px",
-              top: bounds().y * zoom() + "px",
               width: bounds().w + "px",
               height: bounds().h + "px",
-              transform: `scale(${zoom()})`,
+              transform: `scale(${zoom()}) translate(${bounds().x}px,${bounds().y}px)`,
             }}
           >
             <svg

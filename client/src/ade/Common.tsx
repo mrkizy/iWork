@@ -324,8 +324,9 @@ export function Composer(p: {
   const [text, type] = state.text;
   const [busy, setBusy] = state.busy;
   let input!: HTMLTextAreaElement;
+  const autoHeight = window.CSS?.supports?.("field-sizing", "content");
   function resize() {
-    if (!input) return;
+    if (!input?.isConnected || autoHeight) return;
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 200) + "px";
   }
