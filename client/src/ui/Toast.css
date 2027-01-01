@@ -2,7 +2,10 @@
   position: fixed;
   z-index: 300;
   left: 50%;
-  bottom: 24px;
+  top: 12px;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  align-items: center;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -16,5 +19,8 @@
   color: var(--bg);
   font-size: var(--fs-sm2);
   box-shadow: var(--shadow-tip);
-  pointer-events: auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
