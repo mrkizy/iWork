@@ -114,6 +114,7 @@ export type Delivery = {
   created: number;
   files: FileRef[];
   diff: FileRef | null;
+  check_log?: FileRef;
 };
 export type Placement = {
   title: string;

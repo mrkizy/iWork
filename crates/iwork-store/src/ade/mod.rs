@@ -4,7 +4,7 @@ mod migration;
 mod preflight;
 pub use preflight::{Incompatible, preflight};
 mod projection;
-pub use files::Files;
+pub use files::{CheckLog, Files};
 
 use crate::data_dir::DataDir;
 use iwork_domain::ade::*;

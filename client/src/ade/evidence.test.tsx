@@ -130,3 +130,44 @@ it("T-13 I-3：尚在运行的回合中断不会被标成检查中断", () => {
   expect(screen.queryByText("检查中断")).not.toBeInTheDocument();
   expect(screen.getByText("回合中断，尚未开始检查")).toBeInTheDocument();
 });
+
+it("I-9 T-13 验收信和交付历史可独立保存检查日志，不混在截图里", async () => {
+  const b = sample(1);
+  const log = { ...file, name: "checks.log" };
+  const d = {
+    id: "d",
+    task: "t1",
+    number: 1,
+    created: 1,
+    outcome: "review",
+    conclusion: "测试已通过",
+    checks: "完整输出见检查记录",
+    check_log: log,
+    verify: "运行检查",
+    revision: "",
+    remaining: "无",
+    changes: "",
+    files: [],
+    diff: null,
+  };
+  b.deliveries.d = d;
+  b.letters.l1 = letter(1, "review", d);
+  const { call, io } = display(b);
+  io.file = vi.fn();
+  click(/收件箱/);
+  const save = async (count: number) => {
+    fireEvent.click(screen.getByTitle("另存为 checks.log"));
+    await waitFor(() =>
+      expect(call).toHaveBeenNthCalledWith(count, "save", "file", {
+        name: "checks.log",
+        keyword: JSON.stringify(log),
+      }),
+    );
+    expect(io.file).not.toHaveBeenCalled();
+  };
+  await save(1);
+  click("任务树");
+  click("测试任务1");
+  click("交付");
+  await save(2);
+});

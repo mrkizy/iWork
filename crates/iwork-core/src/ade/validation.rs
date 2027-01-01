@@ -7,6 +7,7 @@ pub struct Evidence {
     pub revision: String,
     pub checks: String,
     pub diff: Option<FileRef>,
+    pub check_log: Option<FileRef>,
 }
 
 impl Edit<'_> {
@@ -50,6 +51,7 @@ impl Edit<'_> {
                     revision: d.revision.clone(),
                     checks: d.checks.clone(),
                     diff: d.diff.clone(),
+                    check_log: d.check_log.clone(),
                 };
                 if landing {
                     self.landed(id, Ok(verified))
@@ -129,6 +131,7 @@ impl Edit<'_> {
         delivery.checks = result.checks;
         delivery.revision = result.revision;
         delivery.diff = result.diff;
+        delivery.check_log = result.check_log;
         Ok(())
     }
     pub fn review(&mut self, id: &str, failure: &str) -> Result<Id> {
@@ -139,8 +142,11 @@ impl Edit<'_> {
             .deliveries
             .get(&t.delivery)
             .ok_or_else(|| Fault::missing("缺少交付记录"))?;
-        let body = json!({"delivery":d.id,"conclusion":d.conclusion,"changes":d.changes,"checks":d.checks,
+        let mut body = json!({"delivery":d.id,"conclusion":d.conclusion,"changes":d.changes,"checks":d.checks,
             "verify":d.verify,"remaining":d.remaining,"revision":d.revision,"diff":d.diff,"failure":failure});
+        if let Some(log) = &d.check_log {
+            body["check_log"] = json!(log);
+        }
         let files = d.files.clone();
         self.finish_delivery(id, "review")?;
         Ok(self.insert_letter(id, Kind::Review, title, body, files, "system"))
@@ -168,6 +174,22 @@ impl Edit<'_> {
             self.wake_parent(id)?;
         }
         Ok(())
+    }
+
+    /// 检查返回非零。失败的交付也保留已检查的提交及证据，随后按当前阶段转移。
+    pub fn rejected_check(&mut self, id: &str, evidence: Evidence) -> Result<()> {
+        let t = self.task(id)?;
+        if t.validation != Some(Validation::Running) {
+            return Err(Fault::conflict("没有正在执行的检查"));
+        }
+        let landing = t.merging;
+        let reason = evidence.checks.clone();
+        self.evidence(id, evidence)?;
+        if landing {
+            self.landed(id, Err(Fault::conflict(reason)))
+        } else {
+            self.failed_check(id, &reason)
+        }
     }
 
     pub fn failed_check(&mut self, id: &str, reason: &str) -> Result<()> {

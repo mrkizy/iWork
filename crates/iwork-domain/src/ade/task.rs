@@ -174,4 +174,6 @@ pub struct Delivery {
     pub created: Time,
     pub files: Vec<FileRef>,
     pub diff: Option<FileRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_log: Option<FileRef>,
 }

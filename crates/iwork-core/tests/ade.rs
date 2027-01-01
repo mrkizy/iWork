@@ -694,6 +694,7 @@ fn checked_report() -> Evidence {
         checks: "通过".into(),
         changes: "1 个文件".into(),
         diff: None,
+        check_log: None,
     }
 }
 
@@ -970,4 +971,71 @@ fn r6_reissued_form_reuses_only_the_same_tasks_unanswered_letter() {
         json!({"action":"accept","content":{"symbol":"shade"}})
     );
     assert!(e.task(&task).unwrap().pending.is_empty());
+}
+
+#[test]
+fn t7_i9_large_log_reaches_review_and_history_but_not_the_attachment_list() {
+    for landing in [false, true] {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 1, next);
+        let id = active(&mut e);
+        e.change(&id).unwrap().write_code = true;
+        deliver(&mut e, &id);
+        let key = e.task(&id).unwrap().delivery.clone();
+        let file = FileRef {
+            id: "abc".into(),
+            sha256: "abc".into(),
+            size: 90000,
+            name: "checks.log".into(),
+            mime: "text/plain".into(),
+        };
+        let mut report = checked_report();
+        // 新字段不影响早期不带制品的事件回读和逐字节重序列化。
+        let prior = serde_json::to_vec(&e.board.deliveries[&key]).unwrap();
+        let old: Delivery = serde_json::from_slice(&prior).unwrap();
+        assert_eq!(old.check_log, None);
+        assert!(!String::from_utf8_lossy(&prior).contains("check_log"));
+        assert_eq!(serde_json::to_vec(&old).unwrap(), prior);
+        report.check_log = Some(file.clone());
+        assert!(e.rejected_check(&id, report.clone()).is_err());
+        e.begin_check(&id).unwrap();
+        if landing {
+            e.passed(&id, report.clone()).unwrap();
+            let letter = e.board.letters.values().next().unwrap();
+            assert_eq!(letter.body["check_log"], json!(file));
+            assert!(letter.files.is_empty());
+            let l = letter.id.clone();
+            e.reply(&l, answer("merge")).unwrap();
+            e.begin_check(&id).unwrap();
+        }
+        report.checks = "check-2 failed".into();
+        let mut replacement = file.clone();
+        replacement.sha256 = "def".into();
+        replacement.id = "def".into();
+        report.check_log = Some(replacement.clone());
+        e.rejected_check(&id, report.clone()).unwrap();
+        assert!(e.rejected_check(&id, report).is_err());
+        let mut copy: Board =
+            serde_json::from_slice(&serde_json::to_vec(&*e.board).unwrap()).unwrap();
+        let mut e = Edit::new(&mut copy, 2, next);
+        e.recover().unwrap();
+        let d = &e.board.deliveries[&key];
+        assert_eq!(d.check_log.as_ref(), Some(&replacement));
+        assert_eq!(d.checks, "check-2 failed");
+        assert!(d.files.is_empty());
+        let t = e.task(&id).unwrap();
+        assert!(!t.merging && !t.workspace.merged && t.validation.is_none());
+        if landing {
+            assert_eq!(t.status, Status::ReviewReady);
+            let letters = e.board.letters.values().collect::<Vec<_>>();
+            assert_eq!(letters.len(), 2);
+            assert_eq!(letters[0].body["check_log"], json!(file));
+            assert_eq!(letters[1].body["check_log"], json!(replacement));
+            assert_eq!(letters[1].body["failure"], "check-2 failed");
+        } else {
+            assert_eq!(t.status, Status::Queued);
+            assert_eq!(d.outcome, "failed");
+            assert!(e.board.letters.is_empty());
+        }
+    }
 }

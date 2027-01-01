@@ -1,36 +1,16 @@
 //! 同一任务的命令串行执行，所有命令共享一个截止时间。停止会清理整个进程组。
 use super::*;
 use std::process::Stdio;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
 
-const OUTPUT: usize = 32 * 1024;
+mod transcript;
+use transcript::Transcript;
+
 pub(super) struct Report {
     evidence: Evidence,
     expected: String,
-}
-
-async fn read_tail(mut stream: impl AsyncRead + Unpin) -> Result<String> {
-    let mut buf = [0; 8192];
-    let mut out = Vec::new();
-    let mut cut = false;
-    loop {
-        let n = stream.read(&mut buf).await.map_err(error)?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n]);
-        if out.len() > OUTPUT {
-            out.drain(..out.len() - OUTPUT);
-            cut = true;
-        }
-    }
-    let prefix = if cut {
-        "…（仅保留末尾输出）\n"
-    } else {
-        ""
-    };
-    Ok(format!("{prefix}{}", String::from_utf8_lossy(&out)))
+    failed: bool,
 }
 
 /// 先拦住检查进程，直到进程组外的观察者就绪。后台崩溃会让观察者收到 EOF。
@@ -84,16 +64,19 @@ async fn commands(
     list: &[String],
     stop: &CancellationToken,
     limit: Duration,
-) -> Result<String> {
+    files: &Files,
+    output: &mut Transcript,
+) -> Result<bool> {
     if list.is_empty() {
-        return Ok("未配置检查".into());
+        output.note("未配置检查");
+        return Ok(true);
     }
-    let mut output = String::new();
     let deadline = tokio::time::Instant::now() + limit;
-    for cmd in list {
+    for (i, cmd) in list.iter().enumerate() {
         if stop.is_cancelled() {
             return Err(Fault::new(Code::Cancelled, "已停止检查"));
         }
+        output.note(&format!("第 {} 项检查", i + 1));
         let (mut child, mut guard, mut life) = guarded_command(dir, cmd).await?;
         let pid = child
             .id()
@@ -101,12 +84,17 @@ async fn commands(
         let stdout = child.stdout.take().expect("管道");
         let stderr = child.stderr.take().expect("管道");
         let result = tokio::select! {
-            r=async{tokio::join!(child.wait(),read_tail(stdout),read_tail(stderr))}=>Ok(r),
+            r=async{
+                tokio::try_join!(
+                    async{child.wait().await.map_err(error)},
+                    output.capture(files, stdout, stderr),
+                )
+            }=>r,
             _=guard.wait()=>Err(Fault::internal("检查的存活管道意外关闭")),
             _=stop.cancelled()=>Err(Fault::new(Code::Cancelled,"已停止检查")),
             _=tokio::time::sleep_until(deadline)=>Err(Fault::unavailable("检查超过总时限，已停止")),
         };
-        let (status, out, err) = match result {
+        let (status, ()) = match result {
             Ok(r) => r,
             Err(fault) => {
                 // SAFETY: 只向本次启动并以 pid 为组号的检查进程组发信号。
@@ -125,17 +113,12 @@ async fn commands(
         if !guard.wait().await.map_err(error)?.success() {
             return Err(Fault::internal("检查进程组未正常退出"));
         }
-        let status = status.map_err(error)?;
-        output.push_str(&format!("$ {cmd}\n{}{}\n{status}\n", out?, err?));
-        if output.len() > OUTPUT * 3 {
-            let start = output.ceil_char_boundary(output.len() - OUTPUT * 2);
-            output = format!("…（较早输出已截断）\n{}", &output[start..]);
-        }
+        output.note(&status.to_string());
         if !status.success() {
-            return Err(Fault::conflict(output));
+            return Ok(false);
         }
     }
-    Ok(output)
+    Ok(true)
 }
 
 async fn validate(
@@ -147,6 +130,7 @@ async fn validate(
     stop: CancellationToken,
 ) -> Result<Report> {
     let repo = PathBuf::from(&project.path);
+    let logs = files.clone();
     let (t, mut report) = tokio::task::spawn_blocking(move || -> Result<_> {
         let expected = if landing {
             spaces.sync_target(&repo, &t)?
@@ -168,24 +152,30 @@ async fn validate(
                     revision,
                     diff,
                     checks: String::new(),
+                    check_log: None,
                 },
                 expected,
+                failed: false,
             },
         ))
     })
     .await
     .map_err(error)??;
-    report.evidence.checks = if t.has_branch() {
-        commands(
+    if t.has_branch() {
+        let mut transcript = Transcript::default();
+        report.failed = !commands(
             Path::new(t.branch_dir()),
             &project.checks,
             &stop,
             Duration::from_secs(CHECK_SECONDS),
+            &logs,
+            &mut transcript,
         )
-        .await?
+        .await?;
+        (report.evidence.checks, report.evidence.check_log) = transcript.finish(&logs).await?;
     } else {
-        "非代码任务，无需代码检查".into()
-    };
+        report.evidence.checks = "非代码任务，无需代码检查".into();
+    }
     Ok(report)
 }
 
@@ -269,6 +259,15 @@ impl Writer {
         }
         let project = &self.board.projects[&t.project];
         let repo = PathBuf::from(&project.path);
+        // 退出非零的证据也必须随状态转换一次提交。不得先准备或尝试合入。
+        if let Ok(Report {
+            failed: true,
+            evidence,
+            ..
+        }) = result
+        {
+            return self.change(|e| e.rejected_check(task, evidence));
+        }
         let integrate = !independent(&self.board, t) && t.has_branch() && t.pending.is_empty();
         if (landing || integrate)
             && let Ok(report) = &result
@@ -328,6 +327,24 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn commands(
+        dir: &Path,
+        list: &[String],
+        stop: &CancellationToken,
+        limit: Duration,
+    ) -> Result<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files(tmp.path().into());
+        let mut output = Transcript::default();
+        let ok = super::commands(dir, list, stop, limit, &files, &mut output).await?;
+        let (summary, log) = output.finish(&files).await?;
+        assert!(log.is_none());
+        if ok {
+            Ok(summary)
+        } else {
+            Err(Fault::conflict(summary))
+        }
+    }
     #[tokio::test]
     async fn t7_t9_checks_fail_fast_and_have_one_deadline() {
         let dir = tempfile::tempdir().unwrap();
@@ -408,3 +425,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod long_log_tests;
