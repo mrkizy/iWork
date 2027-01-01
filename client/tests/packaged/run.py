@@ -45,7 +45,8 @@ def build(root, app_id):
                     "-warnings-as-errors", "-F", frameworks, "-I", libs, "-L", libs,
                     "-Xlinker", "-rpath", "-Xlinker", frameworks,
                     "-Xlinker", "-rpath", "-Xlinker", libs,
-                    "-emit-library", "-Xlinker", "-bundle", "-o", exe, HERE / "Desktop.swift"], check=True)
+                    "-emit-library", "-Xlinker", "-bundle", "-o", exe, HERE / "Desktop.swift",
+                    HERE / "NativeTyping.swift"], check=True)
     subprocess.run(["codesign", "--sign", "-", "--force", target], check=True)
     spec = root / "Desktop.xctestrun"
     bootstrap = {"DYLD_FRAMEWORK_PATH": str(frameworks),

@@ -88,7 +88,10 @@ final class Desktop: XCTestCase {
             let action = step["op"] as? String
             var result: [String: Any] = ["elapsed":elapsed, "time":Date().timeIntervalSince1970, "step":slot]
             do {
-                if action == "measure" || action == "metrics" {
+                if action == "native-typing" {
+                    result["metrics"] = try await typeInWindow(wk, world: world, step: step)
+                    result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false
+                } else if action == "measure" || action == "metrics" {
                     result["metrics"] = try await wk.callAsyncJavaScript(measure, arguments: ["step":step],
                                                                         in: nil, contentWorld: world)
                     result["visible"] = wk.window?.occlusionState.contains(.visible) ?? false

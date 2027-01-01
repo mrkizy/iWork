@@ -69,6 +69,19 @@ python3 client/tests/packaged/run.py "$RUN" metrics
 
 `baseline` 不操作控件，`zoom` 连续点击缩放，`scroll` 在已打开的执行记录中上、下滚动，`type` 对空白输入框作不发送的输入和删除。后两项分别要求打开记录页、空输入框。仅用 `visible` 为真、`visibility` 为 visible、`hidden` 为 0、`complete` 为真、`changed` 等于 `target` 且没有 error 的样本。4 个或 16 个真实并发、负载与内存由外部观察，必须同时附上。脚本调度事件到下一帧只用作定位，硬件按键到显示的时间单独判断。锁屏、后台窗口的无样本不能作为零毫秒。用 `metrics '{"stop":true}'` 终止当前采样。宿主启动后可通过 `IWORK_LOG=info,iwork_agent_acp::contract=debug` 对应的后台日志核对 ACP 出站请求的类型与顺序，启动前设置变量。
 
+### macOS 按键至窗口绘制（T-13）
+
+在专用测试窗口打开任务的“执行记录”，确保“插话”输入框为空，窗口在前台且输入法可直接输入拉丁字母。大样本先确认第 99999 行在视口。由与其他操作相同的驱动依次执行，避免多进程争用步骤号。
+
+```bash
+cd client/tests/packaged
+python3 run.py "$RUN" native-typing '{"count":150}' > "$RUN/key-timing.json"
+python3 native_timing.py "$RUN/key-timing.json"
+python3 -m unittest test_frames test_native_timing
+```
+
+只向这个窗口发按键，全程不按发送。每条回执含输入区左上角灰度像素，保留原件核对。统计程序检查前台、受信事件、时钟和字符变化，分别给出中间 150 个按键和含前后缀的全部结果。没有看见字形、窗口被遮挡或时钟不一致时保留失败样本。见[输入计时决定](../../../docs/decisions/0061-visible-input.md)。
+
 ## 并发、排队、工作区与合入（R-3、T-5、T-7、AC19）
 
 在独立的空测试宿主上运行，需要已登录的 Codex 和足够额度。一个批次占用上限加一项，共 5 或 17 个独立任务。每项实现一段独立的文本处理逻辑，测试脚本用同步点使第一组的工作时段重叠。同步最长 190 或 450 秒，超时不阻止运行功能断言，达到目标并发只能由采样证实。脚本会使用完整权限，勿拿外来仓库或其他用户环境测试。先从 4 开始，确认完成后再跑 16。
