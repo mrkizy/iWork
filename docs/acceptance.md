@@ -1,6 +1,6 @@
 # iWork ADE 验收记录
 
-**本轮尚未完成独立验收，保留分支。** 不使用[上一轮结论](acceptance-11.md)抵扣本轮的任何测试。[实施阶段实测](evidence/preflight-12.md)分别列出修复依据与遗留差异。
+**本轮尚未完成独立验收，保留分支。** 不使用[历史结论](acceptance-11.md)抵扣本轮的任何测试。[此前实测](evidence/preflight-12.md)和[本轮修复依据](evidence/preflight-13.md)分别列出修复原因、复现条件与遗留差异。
 
 [唯一需求文档](requirements/iwork-ade.md)与原件的 SHA-256 均为 `304eb2acffc34e65409749194e943df543bad1544af63b5145dab06401bce0d7`。用户追加两项验收。输入框能直接选厂商和模型。两家的可选模型都要自动取自用户安装的原厂 CLI。按原生接口、包内适配器、界面、选择后的实际回合逐层核验。
 

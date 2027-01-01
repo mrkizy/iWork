@@ -10,7 +10,7 @@
 
 ## 安装
 
-先安装 Git，配置提交身份，按[首次打开](../README.md#安装和首次打开)安装并登录原厂 CLI。在交付目录 `target/delivery24/` 运行 `shasum -a 256 -c SHA256SUMS`。按 `evidence/checks/fixed.json` 核对提交和安装包。历史包的版本号可能相同。
+先安装 Git，配置提交身份，按[首次打开](../README.md#安装和首次打开)安装并登录原厂 CLI。在交付目录 `target/delivery25/` 运行 `shasum -a 256 -c SHA256SUMS`。按 `evidence/checks/fixed.json` 核对提交和安装包。历史包的版本号可能相同。
 
 | 文件 | 安装方式 |
 | --- | --- |
