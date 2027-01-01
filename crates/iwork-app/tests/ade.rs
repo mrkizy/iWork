@@ -382,6 +382,13 @@ fn r1_r2_bound_catalog_and_no_forged_caller() {
     assert_eq!(tools::catalog(true).len(), 7);
     assert_eq!(tools::catalog(false).len(), 5);
     assert!(DEFAULT_PROMPT.chars().count() <= 500 && tools::DISPATCH_PROMPT.chars().count() <= 500);
+    assert!(tools::DISPATCH_PROMPT.contains("发信、派生子任务和提交成果由任务执行"));
+    assert!(tools::DISPATCH_PROMPT.contains("分派后只报告分派结果"));
+    for t in tools::catalog(false) {
+        let name = t["name"].as_str().unwrap();
+        assert!(!tools::allowed(true, name));
+        assert!(!tools::DISPATCH_PROMPT.contains(name));
+    }
     for t in tools::catalog(true) {
         assert!(!tools::allowed(false, t["name"].as_str().unwrap()));
     }
