@@ -54,6 +54,22 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogStatus {
+    #[default]
+    Ready,
+    Loading,
+    Empty,
+    Failed,
+}
+
+impl CatalogStatus {
+    fn ready(&self) -> bool {
+        *self == Self::Ready
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Provider {
     pub id: Id,
@@ -62,6 +78,10 @@ pub struct Provider {
     pub available: bool,
     pub reason: String,
     pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub model_names: Map<String>,
+    #[serde(default, skip_serializing_if = "CatalogStatus::ready")]
+    pub catalog_status: CatalogStatus,
     pub model: String,
     pub efforts: Vec<String>,
     pub quota: String,

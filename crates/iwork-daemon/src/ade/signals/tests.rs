@@ -37,9 +37,116 @@ fn open(dir: &DataDir) -> Writer {
         streams: Default::default(),
         home_message: None,
         processing: Default::default(),
-        detecting: false,
+        detection: Default::default(),
         detected: false,
     }
+}
+
+#[test]
+fn a3_rechecking_the_same_version_or_restarting_invalidates_old_account_models() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = open(&dir);
+    let provider = Provider {
+        id: "vendor".into(),
+        version: "9.8.7".into(),
+        available: true,
+        ..Default::default()
+    };
+    let old = Provider {
+        models: vec!["previous".into()],
+        model: "previous".into(),
+        efforts: vec!["previous".into()],
+        quota: "previous".into(),
+        ..provider.clone()
+    };
+    let remember = |w: &mut Writer| {
+        w.change(|e| {
+            e.board.providers.insert("vendor".into(), old.clone());
+            Ok(())
+        })
+        .unwrap()
+    };
+    let invalidated = |w: &Writer| {
+        let p = &w.board.providers["vendor"];
+        assert!(p.models.is_empty() && p.model.is_empty());
+        assert!(p.efforts.is_empty() && p.quota.is_empty());
+    };
+    remember(&mut w);
+    w.accept(Event::Providers(vec![provider])).unwrap();
+    invalidated(&w);
+    remember(&mut w);
+    drop(w);
+    let mut w = open(&dir);
+    w.recover().unwrap();
+    invalidated(&w);
+}
+
+#[test]
+fn a3_v4_root_model_update_wins_over_an_older_probe_and_roundtrips_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    let p = Provider {
+        id: "vendor".into(),
+        version: "9.8.7".into(),
+        available: true,
+        ..Default::default()
+    };
+    w.accept(Event::Providers(vec![p.clone()])).unwrap();
+    let update = Signal::Model {
+        current: Some("version-3".into()),
+        models: Some(vec![ModelChoice {
+            id: "variant".into(),
+            name: "Choice".into(),
+        }]),
+    };
+    w.signal("a", "one", update.clone()).unwrap();
+    let head = w.head;
+    w.signal("a", "one", update).unwrap();
+    w.accept(Event::Catalog(Provider {
+        catalog_status: CatalogStatus::Failed,
+        ..p.clone()
+    }))
+    .unwrap();
+    w.accept(Event::DetectionDone).unwrap();
+    assert_eq!(w.head, head);
+    drop(w);
+    let mut w = open(&dir);
+    let info = &w.board.providers["vendor"];
+    assert_eq!(info.model, "version-3");
+    assert_eq!(info.models, ["variant"]);
+    assert_eq!(info.model_names["variant"], "Choice");
+    assert_eq!(info.catalog_status, CatalogStatus::Ready);
+    w.accept(Event::Providers(vec![p.clone()])).unwrap();
+    assert_eq!(
+        w.board.providers["vendor"].catalog_status,
+        CatalogStatus::Loading
+    );
+    w.accept(Event::Catalog(Provider {
+        version: "1.0".into(),
+        ..p.clone()
+    }))
+    .unwrap();
+    assert_eq!(
+        w.board.providers["vendor"].catalog_status,
+        CatalogStatus::Loading
+    );
+    w.accept(Event::DetectionDone).unwrap();
+    assert_eq!(
+        w.board.providers["vendor"].catalog_status,
+        CatalogStatus::Failed
+    );
+    w.accept(Event::Providers(vec![p.clone()])).unwrap();
+    w.accept(Event::Catalog(Provider {
+        catalog_status: CatalogStatus::Empty,
+        ..p
+    }))
+    .unwrap();
+    assert_eq!(
+        w.board.providers["vendor"].catalog_status,
+        CatalogStatus::Empty
+    );
 }
 
 #[test]
@@ -333,8 +440,15 @@ fn r7_o5_composer_tracks_each_ideas_actual_model_and_retains_it_after_restart() 
     )
     .unwrap();
     assert_eq!(w.board.ideas["first"].actual_model, "reported");
-    w.signal(ORCHESTRATOR, "one", Signal::Model("effective".into()))
-        .unwrap();
+    w.signal(
+        ORCHESTRATOR,
+        "one",
+        Signal::Model {
+            current: Some("effective".into()),
+            models: None,
+        },
+    )
+    .unwrap();
     drop(w);
     let w = open(&dir);
     assert_eq!(w.board.ideas["first"].actual_model, "effective");

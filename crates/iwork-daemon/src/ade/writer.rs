@@ -101,6 +101,7 @@ impl Writer {
         self.change(|e| {
             e.records.extend(checkpoints);
             e.recover()?;
+            catalog::invalidate(e.board);
             for project in e.board.projects.values_mut() {
                 project.missing = !Path::new(&project.path).is_dir();
             }
@@ -159,7 +160,7 @@ impl Writer {
         Ok(())
     }
 
-    fn accept(&mut self, event: Event) -> Result<()> {
+    pub(super) fn accept(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Command {
                 key,
@@ -209,6 +210,7 @@ impl Writer {
                 let prior = self.board.settings.autostart;
                 let result = self.transact(&key, "user", |e| {
                     if op == "detect" {
+                        catalog::invalidate(e.board);
                         return Ok(Value::Null);
                     }
                     Application {
@@ -299,50 +301,9 @@ impl Writer {
                 self.runs.remove(&task);
                 self.checked(&task, landing, result)?;
             }
-            Event::Providers(providers) => {
-                self.detecting = false;
-                self.detected = true;
-                self.change(|e| {
-                    for mut p in providers {
-                        if let Some(old) = e
-                            .board
-                            .providers
-                            .get(&p.id)
-                            .filter(|old| p.available && p.version == old.version)
-                        {
-                            p.models.clone_from(&old.models);
-                            p.model.clone_from(&old.model);
-                            p.efforts.clone_from(&old.efforts);
-                            p.quota.clone_from(&old.quota);
-                            p.images = old.images;
-                            p.image_support_known = old.image_support_known;
-                        }
-                        e.board.providers.insert(p.id.clone(), p);
-                    }
-                    Ok(())
-                })?;
-            }
-            Event::Catalog(p) => {
-                if self
-                    .board
-                    .providers
-                    .get(&p.id)
-                    .is_some_and(|v| v.available && p.version == v.version)
-                {
-                    self.change(|e| {
-                        let info = e.board.providers.get_mut(&p.id).unwrap();
-                        info.models = p.models;
-                        info.efforts = p.efforts;
-                        info.images = p.images;
-                        info.image_support_known = p.image_support_known;
-                        info.model = p.model;
-                        if !p.quota.is_empty() {
-                            info.quota = p.quota;
-                        }
-                        Ok(())
-                    })?;
-                }
-            }
+            Event::Providers(providers) => self.providers(providers)?,
+            Event::Catalog(p) => self.catalog(p)?,
+            Event::DetectionDone => self.detection_done()?,
             Event::ExternalError(text) => self.diagnostic(&text),
         }
         Ok(())

@@ -1,6 +1,5 @@
 use super::*;
 use iwork_app::ade::orchestrator_input;
-use std::sync::Mutex;
 
 struct Bridge {
     task: Id,
@@ -37,39 +36,6 @@ impl Channel for Bridge {
     }
     async fn cancelled(&self) {
         self.stop.cancelled().await
-    }
-}
-
-// 只建空会话获取厂商真实可选值，不为检测向模型发送用户消息。
-struct Catalog(Arc<Mutex<Provider>>);
-impl Channel for Catalog {
-    async fn signal(&self, signal: Signal) -> Result<Value> {
-        let mut info = self
-            .0
-            .lock()
-            .map_err(|_| Fault::internal("更新厂商状态失败"))?;
-        match signal {
-            Signal::Started {
-                models,
-                model,
-                efforts,
-                images,
-                ..
-            } => {
-                info.model = model;
-                info.models = models;
-                info.efforts = efforts;
-                info.images = images;
-                info.image_support_known = true;
-            }
-            Signal::Quota(q) => info.quota = q,
-            Signal::Model(model) => info.model = model,
-            _ => {}
-        }
-        Ok(Value::Null)
-    }
-    async fn cancelled(&self) {
-        std::future::pending().await
     }
 }
 
@@ -126,43 +92,6 @@ fn dispatch_request(root: &Path, board: &Board, idea: &Idea) -> SessionRequest {
 }
 
 impl Writer {
-    pub(super) fn detect(&mut self) {
-        if self.detecting {
-            return;
-        }
-        self.detecting = true;
-        let adapters = self.adapters.clone();
-        let addr = self.addr.clone();
-        tokio::spawn(async move {
-            let providers = adapters.providers().await;
-            if addr
-                .post(Event::Providers(providers.clone()))
-                .await
-                .is_err()
-            {
-                return;
-            }
-            for p in providers.into_iter().filter(|p| p.available) {
-                let cwd = addr.root.join("orchestrator");
-                let req = SessionRequest {
-                    cwd,
-                    vendor: p.id.clone(),
-                    ..Default::default()
-                };
-                let state = Arc::new(Mutex::new(p));
-                if let Err(e) = adapters.run(req, Catalog(state.clone())).await {
-                    tracing::warn!(code=?e.code,"runtime catalog unavailable");
-                    continue;
-                }
-                let info = state.lock().map(|p| p.clone()).ok();
-                if let Some(p) = info
-                    && addr.post(Event::Catalog(p)).await.is_err()
-                {
-                    return;
-                }
-            }
-        });
-    }
     fn spawn(&mut self, task: &str, attempt: Id, req: SessionRequest) {
         let cancel = CancellationToken::new();
         let task = task.to_owned();
@@ -396,34 +325,6 @@ fn ac33_a2_all_files_have_verified_paths_including_images_above_embedding_budget
     let mut damaged = SessionRequest::default();
     assert!(attachments(&mut damaged, &files, refs.into_iter()).is_err());
     assert!(damaged.images.is_empty() && damaged.input.is_empty());
-}
-
-#[tokio::test]
-async fn ac33_unknown_image_support_is_distinct_from_a_negative_handshake() {
-    let state = Arc::new(Mutex::new(Provider::default()));
-    let catalog = Catalog(state.clone());
-    let old = serde_json::to_value(Provider::default()).unwrap();
-    assert!(old.get("image_support_known").is_none());
-    assert!(
-        !serde_json::from_value::<Provider>(old)
-            .unwrap()
-            .image_support_known
-    );
-    for images in [false, true] {
-        catalog
-            .signal(Signal::Started {
-                session: "s".into(),
-                model: "m".into(),
-                models: vec![],
-                efforts: vec![],
-                images,
-            })
-            .await
-            .unwrap();
-        let info = state.lock().unwrap();
-        assert!(info.image_support_known);
-        assert_eq!(info.images, images);
-    }
 }
 
 #[test]

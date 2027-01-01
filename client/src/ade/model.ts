@@ -33,6 +33,8 @@ export type Provider = {
   available: boolean;
   reason: string;
   models: string[];
+  model_names?: Record<string, string>;
+  catalog_status?: "ready" | "loading" | "empty" | "failed";
   model: string;
   efforts: string[];
   quota: string;

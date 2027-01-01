@@ -361,7 +361,7 @@ async fn serve(
         streams: BTreeMap::new(),
         home_message: None,
         processing: BTreeSet::new(),
-        detecting: false,
+        detection: Default::default(),
         detected: false,
         head,
     };

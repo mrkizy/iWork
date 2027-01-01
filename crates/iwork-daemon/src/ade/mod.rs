@@ -1,5 +1,6 @@
 //! 后台拥有唯一的可写投影。ACP、项目准备、检查和 IPC 都用消息返回这里提交。
 mod boot;
+mod catalog;
 mod checks;
 mod ipc;
 mod runtime;
@@ -79,6 +80,7 @@ enum Event {
     },
     Providers(Vec<Provider>),
     Catalog(Provider),
+    DetectionDone,
     ExternalError(String),
 }
 
@@ -127,7 +129,7 @@ struct Writer {
     streams: BTreeMap<Id, Vec<Output>>,
     home_message: Option<Id>,
     processing: BTreeSet<Id>,
-    detecting: bool,
+    detection: catalog::Detection,
     detected: bool,
     head: u64,
 }

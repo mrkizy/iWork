@@ -1,5 +1,6 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show } from "solid-js";
 import { Icon } from "../ui/Icon";
+import { ModelSelect, catalogNotice, modelMissing } from "./ModelSelect";
 import { useView } from "./controller";
 import { vendorLocked, type Task } from "./model";
 
@@ -10,13 +11,15 @@ export function useComposerRuntime(task: () => Task | undefined) {
   const choice = (): Choice => task() ?? v.ideaChoice();
   const vendor = () => choice().vendor || v.board.settings.vendor;
   const provider = () => v.board.providers[vendor()];
-  const models = createMemo(() => [...new Set(provider()?.models ?? [])]);
-  const outdated = () => !!choice().model && !models().includes(choice().model);
+  const loading = () => provider()?.catalog_status === "loading";
+  const outdated = () => modelMissing(provider(), choice().model);
   const issue = () => {
     if (!provider()?.available) return provider()?.reason || "正在检测厂商";
-    if (outdated()) return "所选模型已不在厂商列表中，请重新选择";
-    return "";
+    if (!outdated()) return "";
+    if (loading()) return "正在核对所选模型…";
+    return catalogNotice(provider()) || "所选模型已不在厂商列表中，请重新选择";
   };
+  const notice = () => catalogNotice(provider());
 
   async function select(next: Choice) {
     const current = task();
@@ -31,7 +34,7 @@ export function useComposerRuntime(task: () => Task | undefined) {
     );
   }
 
-  return { task, choice, vendor, provider, models, outdated, issue, select };
+  return { task, choice, vendor, provider, loading, outdated, issue, notice, select };
 }
 
 export function ComposerRuntime(p: {
@@ -106,29 +109,13 @@ export function ComposerRuntime(p: {
         </Show>
       </label>
       <label class="iw-pill--model" title={r.choice().model || (r.task() ? "下个回合生效" : "选择模型")}>
-        <select
-          class="iw-pill__text"
-          aria-label="输入框模型"
+        <ModelSelect
+          compact
+          provider={r.provider()}
           value={r.choice().model}
-          disabled={p.disabled || !r.provider()?.available || (!r.models().length && !r.choice().model)}
-          onChange={(e) => void update(e.currentTarget, "model")}
-        >
-          <option value="" selected={!r.choice().model}>
-            模型 · 跟随厂商
-          </option>
-          <Show when={r.outdated()}>
-            <option disabled selected value={r.choice().model}>
-              {r.choice().model} · 不可用
-            </option>
-          </Show>
-          <For each={r.models()}>
-            {(model) => (
-              <option value={model} selected={model === r.choice().model}>
-                {model}
-              </option>
-            )}
-          </For>
-        </select>
+          disabled={p.disabled || !r.provider()?.available}
+          onChange={(el) => void update(el, "model")}
+        />
         <Icon name="chevronDown" size={13} />
       </label>
     </div>

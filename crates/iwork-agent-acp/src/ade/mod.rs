@@ -1,5 +1,6 @@
 //! 同一个 ACP 客户端负责两家适配器。所有厂商标识、模式和 CLI 差异留在这里。
 mod activity;
+mod catalog;
 mod contract;
 mod mcp;
 mod plans;
@@ -187,7 +188,7 @@ async fn open<C: Channel>(
             .await
             .map_err(protocol("session/set_config_option"))?;
         current = json!(answer.config_options);
-        if updates::selection(&current, key) != Some(value) {
+        if catalog::selection(&current, key) != Some(value) {
             return Err(Fault::unavailable(format!("厂商没有接受 {key} 选择")));
         }
     }
@@ -211,11 +212,11 @@ async fn open<C: Channel>(
     channel
         .signal(Signal::Started {
             session: id.0.to_string(),
-            model: updates::selection(&current, "model")
+            model: catalog::selection(&current, "model")
                 .unwrap_or_default()
                 .into(),
-            models: updates::choices(&current, "model"),
-            efforts: updates::choices(&current, v.effort),
+            models: catalog::models(&current).unwrap_or_default(),
+            efforts: catalog::choices(&current, v.effort),
             images,
         })
         .await?;
@@ -235,7 +236,7 @@ fn config(v: Vendor, req: &SessionRequest) -> impl Iterator<Item = (&'static str
 
 fn verify_config(v: Vendor, req: &SessionRequest, current: &serde_json::Value) -> Result<()> {
     for (key, expected) in config(v, req) {
-        if updates::selection(current, key) != Some(expected) {
+        if catalog::selection(current, key) != Some(expected) {
             return Err(Fault::unavailable(format!("厂商未保留 {key} 选择")));
         }
     }

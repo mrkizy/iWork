@@ -267,12 +267,8 @@ impl Writer {
                         t.actual_model = model.clone();
                         t.error.clear();
                     }
-                    if let Some(p) = e.board.providers.get_mut(&vendor) {
-                        p.model = model;
-                        p.models = models;
-                        p.efforts = efforts;
-                        p.images = images;
-                        p.image_support_known = true;
+                    if let Some(p) = e.board.providers.get_mut(&vendor).filter(|p| p.available) {
+                        catalog::opened(p, model, models, efforts, images);
                     }
                     Ok(())
                 })?;
@@ -293,34 +289,7 @@ impl Writer {
                     })?
                 }
             }
-            Signal::Model(model) => {
-                if task == ORCHESTRATOR {
-                    let id = &self.board.reception.current;
-                    if self
-                        .board
-                        .ideas
-                        .get(id)
-                        .is_some_and(|i| i.actual_model != model)
-                    {
-                        self.change(|e| {
-                            if let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current) {
-                                idea.actual_model = model;
-                            }
-                            Ok(())
-                        })?;
-                    }
-                } else if self
-                    .board
-                    .tasks
-                    .get(task)
-                    .is_some_and(|t| t.actual_model != model)
-                {
-                    self.change(|e| {
-                        e.change(task)?.actual_model = model;
-                        Ok(())
-                    })?
-                }
-            }
+            Signal::Model { current, models } => self.model_changed(task, current, models)?,
             Signal::Usage(u) => {
                 if task != ORCHESTRATOR {
                     self.change(|e| {

@@ -1,5 +1,6 @@
 //! 扩展通知与原始事件共用有序入口。加载回放不重复写入执行记录。
 use super::activity::Activity;
+use super::catalog;
 use super::plans::Plans;
 use iwork_domain::ade::{Fault, Result, Usage};
 use iwork_ports::ade::{Channel, Signal};
@@ -115,9 +116,9 @@ impl Updates {
         if kind == "config_option_update"
             && root
             && self.live.load(Ordering::Acquire)
-            && let Some(model) = selection(&u["configOptions"], "model")
+            && let Some(signal) = catalog::changed(&u["configOptions"])
         {
-            channel.signal(Signal::Model(model.into())).await?;
+            channel.signal(signal).await?;
         }
         if kind == "tool_call"
             && u["status"] == "failed"
@@ -218,31 +219,6 @@ pub(super) fn activity(u: &Value) -> Option<(String, bool)> {
         }
     };
     Some((format!("{prefix}:{}", u[field].as_str()?), alive))
-}
-pub fn selection<'a>(options: &'a Value, id: &str) -> Option<&'a str> {
-    options.as_array()?.iter().find(|o| o["configId"] == id)?["currentValue"].as_str()
-}
-
-pub fn choices(options: &Value, id: &str) -> Vec<String> {
-    let mut result = vec![];
-    if let Some(array) = options.as_array()
-        && let Some(list) = array
-            .iter()
-            .find(|o| o["configId"] == id)
-            .and_then(|o| o["options"].as_array())
-    {
-        for item in list {
-            let items = item["options"]
-                .as_array()
-                .map_or(std::slice::from_ref(item), Vec::as_slice);
-            result.extend(
-                items
-                    .iter()
-                    .filter_map(|o| o["value"].as_str().map(String::from)),
-            );
-        }
-    }
-    result
 }
 
 /// 仅提取额度计量值。通知可能包含其他账户信息，不能存整份载荷。

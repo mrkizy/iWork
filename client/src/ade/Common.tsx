@@ -14,6 +14,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "../ui/Markdown";
 import { useView } from "./controller";
+import { ModelSelect } from "./ModelSelect";
 import { ComposerRuntime, useComposerRuntime } from "./ComposerRuntime";
 import type { Input } from "./inputs";
 import {
@@ -130,16 +131,7 @@ export function ModelFields(p: {
   return (
     <div class="form-pair">
       <Field name="模型">
-        <select class="iw-select" value={p.model} onChange={(e) => p.setModel(e.currentTarget.value)}>
-          <option value="">跟随厂商</option>
-          <For each={options(info()?.models, p.model)}>
-            {(m) => (
-              <option value={m} selected={m === p.model}>
-                {m}
-              </option>
-            )}
-          </For>
-        </select>
+        <ModelSelect provider={info()} value={p.model} onChange={(el) => p.setModel(el.value)} />
       </Field>
       <Field name="思考强度">
         <select class="iw-select" value={p.effort} onChange={(e) => p.setEffort(e.currentTarget.value)}>
@@ -340,7 +332,11 @@ export function Composer(p: {
   const a = createAttachments(state);
   const runtime = useComposerRuntime(() => p.task);
   const [saving, setSaving] = state.saving;
-  const problem = () => p.home && v.projects().some((proj) => !proj.missing) && runtime.issue();
+  const problem = () => {
+    if (p.home) return v.projects().some((proj) => !proj.missing) && runtime.issue();
+    return runtime.provider()?.available && runtime.outdated() && runtime.issue();
+  };
+  const hint = () => problem() || runtime.notice();
   const [text, type] = state.text;
   const [busy, setBusy] = state.busy;
   let input!: HTMLTextAreaElement;
@@ -418,10 +414,10 @@ export function Composer(p: {
           <Icon name="arrowUp" size={19} />
         </button>
       </div>
-      <Show when={problem()}>
+      <Show when={hint()}>
         <div class="runtime-issue" role="status">
-          <span>{problem()}</span>
-          <Show when={runtime.provider()?.available === false}>
+          <span>{hint()}</span>
+          <Show when={p.home && runtime.provider()?.available === false}>
             <For each={Object.values(v.board.providers).filter((provider) => provider.available)}>
               {(provider) => (
                 <Button
@@ -437,7 +433,11 @@ export function Composer(p: {
               )}
             </For>
           </Show>
-          <Button variant="link" onClick={() => v.act("detect", {}, "已开始重新检测")}>
+          <Button
+            variant="link"
+            disabled={runtime.loading()}
+            onClick={() => v.act("detect", {}, "已开始重新检测")}
+          >
             重新检测
           </Button>
         </div>

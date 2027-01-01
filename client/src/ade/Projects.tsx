@@ -4,6 +4,7 @@ import { ConfirmDialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Switch } from "../ui/Switch";
 import { Empty, Field, ModelFields, Notice, ProviderSelect, Title } from "./Common";
+import { catalogNotice, modelLabel } from "./ModelSelect";
 import { useView } from "./controller";
 import { errorText, type Project, type Settings as Config } from "./model";
 
@@ -397,7 +398,9 @@ export function Settings() {
   const [draft, change] = createSignal<Config>({ ...v.board.settings });
   const [changed, mark] = createSignal(false);
   const [busy, saving] = createSignal(false);
-  const [detecting, setDetecting] = createSignal(false);
+  const [requested, setDetecting] = createSignal(false);
+  const detecting = () =>
+    requested() || Object.values(v.board.providers).some((p) => p.catalog_status === "loading");
   createEffect(
     on(
       () => v.board.settings.vendor,
@@ -425,8 +428,11 @@ export function Settings() {
   }
   async function detect() {
     setDetecting(true);
-    await v.act("detect", {}, "已开始重新检测");
-    setTimeout(() => setDetecting(false), 1500);
+    try {
+      await v.act("detect", {}, "已开始重新检测");
+    } finally {
+      setDetecting(false);
+    }
   }
   return (
     <div class="page">
@@ -512,9 +518,14 @@ export function Settings() {
                   <div class="sub">账户额度　{p.quota || "—"}</div>
                   <div class="sub">实际模型　{p.model || "—"}</div>
                   <details>
-                    <summary>模型列表 · {p.models.length || "—"}</summary>
-                    <p class="prose">{p.models.join("\n") || "—"}</p>
+                    <summary>
+                      模型列表 · {p.catalog_status === "loading" ? "正在获取…" : p.models.length || "—"}
+                    </summary>
+                    <p class="prose">{p.models.map((id) => modelLabel(p, id)).join("\n") || "—"}</p>
                   </details>
+                  <Show when={catalogNotice(p)}>
+                    <p class="sub">{catalogNotice(p)}</p>
+                  </Show>
                 </div>
               )}
             </For>

@@ -17,12 +17,18 @@ pub struct SessionRequest {
     pub tools: Vec<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub id: Id,
+    pub name: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Signal {
     Started {
         session: Id,
         model: String,
-        models: Vec<String>,
+        models: Vec<ModelChoice>,
         efforts: Vec<String>,
         images: bool,
     },
@@ -41,7 +47,11 @@ pub enum Signal {
     },
     Tool(String),
     Quota(String),
-    Model(String),
+    /// 未报告选项时保留上一次列表，显式空列表则撤下所有选项。
+    Model {
+        current: Option<Id>,
+        models: Option<Vec<ModelChoice>>,
+    },
     Usage(Usage),
     Invoke {
         request: Id,
