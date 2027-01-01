@@ -5,6 +5,8 @@ use iwork_ipc::server::{
     ChunkRefused, ConnectionContext, EventSource, ReplayPage, RequestHandler, SourceError,
 };
 use std::sync::Mutex;
+mod download;
+const PAGE_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct Upload {
@@ -31,6 +33,7 @@ impl Upload {
 pub(super) struct Handler {
     addr: Address,
     uploads: Mutex<BTreeMap<u64, Upload>>,
+    downloads: download::Downloads,
 }
 fn protocol(f: Fault) -> pb::Error {
     use pb::ErrorCode as E;
@@ -67,7 +70,7 @@ fn frame(seq: u64, data: &[u8], before: u64) -> Result<pb::QueryResult> {
     if start > data.len() {
         return Err(Fault::invalid("偏移量越界"));
     }
-    let end = (start + 1024 * 1024).min(data.len());
+    let end = (start + PAGE_BYTES).min(data.len());
     Ok(result(seq, data[start..end].to_vec(), end < data.len()))
 }
 
@@ -76,6 +79,7 @@ impl Handler {
         Self {
             addr,
             uploads: Mutex::default(),
+            downloads: download::Downloads::default(),
         }
     }
     async fn request(
@@ -134,6 +138,13 @@ impl Handler {
                 kind: Some(pb::query::Kind::Ade(q)),
                 ..
             })) => {
+                if q.operation == "file" {
+                    let value = self
+                        .downloads
+                        .read(&self.addr, ctx.connection_id, q)
+                        .await?;
+                    return Ok(pb::response::Body::Result(value));
+                }
                 let addr = self.addr.clone();
                 let upload = if q.operation == "upload" {
                     self.uploads
@@ -180,6 +191,7 @@ impl RequestHandler for Handler {
             .map_err(fault)
     }
     async fn connection_closed(&self, ctx: &ConnectionContext) {
+        self.downloads.close(ctx.connection_id);
         if let Ok(mut up) = self.uploads.lock() {
             up.remove(&ctx.connection_id);
         }
@@ -250,11 +262,6 @@ impl Address {
                     .filter(|u| u.complete && u.id == *id)
                     .ok_or_else(|| Fault::invalid("未收到完整上传"))?;
                 serde_json::to_vec(&self.files.put(&q.keyword, &item.data)?)?
-            }
-            "file" => {
-                let f: FileRef = serde_json::from_str(&q.keyword)?;
-                let data = self.files.read(&f)?;
-                return frame(seq, &data, q.before);
             }
             "changes" => {
                 let t = task(&b, id)?;
@@ -353,3 +360,6 @@ mod tests {
         assert_eq!(u.data, b"xx");
     }
 }
+
+#[cfg(test)]
+mod download_tests;
