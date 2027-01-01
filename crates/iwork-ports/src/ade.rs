@@ -32,6 +32,12 @@ pub enum Signal {
         thought: bool,
         text: String,
     },
+    /// 厂商报告的计划和进度。相同来源、相同编号只发新增部分。
+    Plan {
+        source: Id,
+        message: Id,
+        text: String,
+    },
     Tool(String),
     Quota(String),
     Model(String),

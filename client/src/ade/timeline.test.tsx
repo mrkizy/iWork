@@ -153,6 +153,38 @@ it("T-13：刚提交的同编号最终记录替代增量，已持久化与较早
   expect(screen.queryByText("核实数据行 2")).not.toBeInTheDocument();
 });
 
+it("T-13 R-6：原厂计划和子代理计划各自展示，导出也保留来源与正文", async () => {
+  const { call, patch } = display(sample(1));
+  const plan = { id: "p", text: "**先检查**", at: 1, files: [], role: "plan" };
+  const child = { ...plan, id: "c", text: "并行检查", role: "subagent_plan" };
+  call.mockImplementation(
+    async (action) =>
+      action === "save" || {
+        items: [
+          { seq: 1, message: plan },
+          { seq: 2, message: child },
+        ],
+        more: false,
+      },
+  );
+  open();
+  expect((await screen.findByText("先检查")).tagName).toBe("STRONG");
+  expect(screen.getByText("计划")).toBeInTheDocument();
+  expect(screen.getByText("子代理计划")).toBeInTheDocument();
+  patch(
+    create(AdeViewPatchSchema, {
+      deltas: [{ task: "t1", messageId: "d", role: "plan", text: "已退出计划模式" }],
+    }),
+  );
+  expect(screen.getByText("已退出计划模式")).toBeInTheDocument();
+  click("导出");
+  await waitFor(() => expect(call.mock.calls.some(([action]) => action === "save")).toBeTruthy());
+  const data = String(call.mock.calls.find(([action]) => action === "save")![2]?.text);
+  expect(data).toContain("### 计划 ·");
+  expect(data).toContain("### 子代理计划 ·");
+  expect(data).toContain("**先检查**");
+});
+
 it("T-13 R-6：子会话与正文交错时保留两条完整记录", async () => {
   const { call, patch } = display(sample(1));
   open();

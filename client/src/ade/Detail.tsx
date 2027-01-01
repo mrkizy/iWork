@@ -11,6 +11,7 @@ import {
   ended,
   kinds,
   orderLetters,
+  roleNames,
   time,
   units,
   type FileRef,
@@ -30,16 +31,6 @@ const outcomes: Record<string, string> = {
   interrupted: "回合中断，尚未开始检查",
   superseded: "有新消息，本次交付已保留",
 };
-const roleNames: Record<string, string> = {
-  user: "你",
-  system: "iWork",
-  agent: "执行记录",
-  subagent: "子代理输出",
-  thought: "思考",
-  tool: "工具",
-  error: "错误",
-};
-
 async function saveHistory(v: View, id: string) {
   try {
     const task = v.board.tasks[id];

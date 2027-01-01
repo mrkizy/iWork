@@ -261,6 +261,7 @@ impl Writer {
                     if matches!(
                         signal,
                         Signal::Chunk { .. }
+                            | Signal::Plan { .. }
                             | Signal::Tool(_)
                             | Signal::Question(_)
                             | Signal::Invoke { .. }

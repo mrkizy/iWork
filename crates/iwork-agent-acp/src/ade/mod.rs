@@ -2,6 +2,7 @@
 mod activity;
 mod contract;
 mod mcp;
+mod plans;
 mod provider;
 mod updates;
 mod wire;
@@ -191,6 +192,7 @@ async fn open<C: Channel>(
         }
     }
     verify_config(v, req, &current)?;
+    wire.updates.opened(&current)?;
     contract::verified(wire.connection);
     if !req.tools.is_empty() {
         timeout(Duration::from_secs(15), async {

@@ -16,6 +16,7 @@ import { Markdown } from "../ui/Markdown";
 import { useView } from "./controller";
 import {
   formatSize,
+  roleNames,
   shortcutLabel,
   taskLabel,
   time,
@@ -390,18 +391,7 @@ export function Composer(p: {
 }
 
 export function TimelineRow(p: { m: Message }) {
-  const name = () =>
-    (
-      ({
-        user: "你",
-        system: "iWork",
-        agent: "执行记录",
-        subagent: "子代理输出",
-        thought: "思考",
-        tool: "工具",
-        error: "运行错误",
-      }) as Record<string, string>
-    )[p.m.role] ?? p.m.role;
+  const name = () => roleNames[p.m.role] ?? p.m.role;
   return (
     <div class="timeline-row" data-role={p.m.role}>
       <Show
@@ -413,7 +403,7 @@ export function TimelineRow(p: { m: Message }) {
               <time>{time(p.m.at)}</time>
             </div>
             <Show
-              when={p.m.role === "agent" || p.m.role === "subagent"}
+              when={["agent", "subagent", "plan", "subagent_plan"].includes(p.m.role)}
               fallback={<p class="prose">{p.m.text}</p>}
             >
               <Rich text={p.m.text} />

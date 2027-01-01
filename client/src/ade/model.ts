@@ -13,6 +13,18 @@ export type Status =
 export type Kind = "choice" | "confirm" | "topics" | "review" | "notice" | "resume" | "form";
 export type Table<T> = Record<string, T>;
 export type FileRef = { id: Id; name: string; mime: string; size: number; sha256: string };
+export const roleNames: Record<string, string> = {
+  user: "你",
+  system: "iWork",
+  agent: "执行记录",
+  subagent: "子代理输出",
+  plan: "计划",
+  subagent_plan: "子代理计划",
+  thought: "思考",
+  tool: "工具",
+  error: "运行错误",
+};
+
 export type Message = { id: Id; role: string; text: string; files: FileRef[]; at: number };
 export type Provider = {
   id: Id;

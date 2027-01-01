@@ -229,6 +229,18 @@ impl Writer {
                 };
                 self.append(task, role, source, message, text)?;
             }
+            Signal::Plan {
+                source,
+                message,
+                text,
+            } => {
+                let role = if source.is_empty() {
+                    "plan"
+                } else {
+                    "subagent_plan"
+                };
+                self.append(task, role, source, message, text)?;
+            }
             Signal::Tool(text) => self.append(task, "tool", String::new(), String::new(), text)?,
             Signal::Invoke {
                 request,

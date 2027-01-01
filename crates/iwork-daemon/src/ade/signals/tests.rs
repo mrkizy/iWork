@@ -150,6 +150,47 @@ fn running(dir: &DataDir) -> Writer {
 }
 
 #[test]
+fn r6_t13_plan_text_keeps_its_own_history_after_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    let plan = |source: &str, message: &str, text: &str| Signal::Plan {
+        source: source.into(),
+        message: message.into(),
+        text: text.into(),
+    };
+    for signal in [
+        plan("", "1", "已进入计划模式"),
+        plan("", "2", "原生计划"),
+        plan("child", "2", "另一个方案"),
+        plan("", "2", "的第二段"),
+        plan("", "3", "修订版"),
+        plan("", "4", "已退出计划模式"),
+        message_chunk("已完成", "", "4"),
+    ] {
+        w.signal("a", "one", signal).unwrap();
+    }
+    w.flush("a").unwrap();
+    drop(w);
+    let rows = open(&dir).db.history("a", 0, 20).unwrap();
+    let lines: Vec<_> = rows
+        .iter()
+        .map(|(_, r)| (r.message.role.as_str(), r.message.text.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("plan", "已进入计划模式"),
+            ("plan", "原生计划的第二段"),
+            ("subagent_plan", "另一个方案"),
+            ("plan", "修订版"),
+            ("plan", "已退出计划模式"),
+            ("agent", "已完成")
+        ]
+    );
+}
+
+#[test]
 fn t13_r6_interleaved_child_tool_does_not_split_delivery_number() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = DataDir::from_root(tmp.path().join("data"));

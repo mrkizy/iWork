@@ -1,5 +1,6 @@
 //! 扩展通知与原始事件共用有序入口。加载回放不重复写入执行记录。
 use super::activity::Activity;
+use super::plans::Plans;
 use iwork_domain::ade::{Fault, Result, Usage};
 use iwork_ports::ade::{Channel, Signal};
 use serde_json::Value;
@@ -13,11 +14,23 @@ pub struct Updates {
     pub ready: AtomicBool,
     pub cancelling: AtomicBool,
     root: OnceLock<String>,
+    plans: std::sync::Mutex<Plans>,
     work: watch::Sender<Activity>,
     pub problem: watch::Sender<Option<Fault>>,
 }
 
 impl Updates {
+    fn plans(&self) -> Result<std::sync::MutexGuard<'_, Plans>> {
+        self.plans
+            .lock()
+            .map_err(|_| Fault::internal("读取原生计划失败"))
+    }
+
+    pub fn opened(&self, options: &Value) -> Result<()> {
+        self.plans()?.opened(options);
+        Ok(())
+    }
+
     pub fn begin(&self, id: &str) {
         self.root.get_or_init(|| id.to_owned());
         self.live.store(true, Ordering::Release);
@@ -117,6 +130,23 @@ impl Updates {
             ));
         }
         if !self.live.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if matches!(
+            kind,
+            "plan" | "plan_update" | "plan_removed" | "config_option_update"
+        ) {
+            let source = if root {
+                ""
+            } else {
+                params["sessionId"]
+                    .as_str()
+                    .ok_or_else(|| Fault::unavailable("计划通知缺少会话编号"))?
+            };
+            let signal = self.plans()?.observe(source, u);
+            if let Some(signal) = signal {
+                channel.signal(signal).await?;
+            }
             return Ok(());
         }
         if kind == "state_update" && root || activity(u).is_some() {
@@ -279,6 +309,113 @@ mod lifecycle_tests {
     use tokio::time::timeout;
 
     struct Observer;
+    #[derive(Default)]
+    struct Plans(std::sync::Mutex<Vec<(String, String, String)>>);
+    impl Channel for Plans {
+        async fn signal(&self, signal: Signal) -> Result<Value> {
+            if let Signal::Plan {
+                source,
+                message,
+                text,
+            } = signal
+            {
+                self.0.lock().unwrap().push((source, message, text));
+            }
+            Ok(Value::Null)
+        }
+        async fn cancelled(&self) {
+            std::future::pending::<()>().await
+        }
+    }
+
+    #[tokio::test]
+    async fn r6_plan_snapshots_keep_only_new_text_and_distinguish_edits_and_children() {
+        let updates = Updates::default();
+        let seen = Plans::default();
+        let report = |source: &str, text: &str| {
+            json!({"sessionId":source, "update":{
+                "sessionUpdate":"plan_update","plan":{"type":"markdown","planId":"one","content":text}
+            }})
+        };
+        updates
+            .notice("session/update", &report("s", "回放"), &seen)
+            .await
+            .unwrap();
+        updates.begin("s");
+        for (source, text) in [
+            ("s", "甲"),
+            ("c", "并行"),
+            ("s", "甲乙"),
+            ("s", "甲乙"),
+            ("s", "修订版"),
+            ("c", "并行。"),
+        ] {
+            updates
+                .notice("session/update", &report(source, text), &seen)
+                .await
+                .unwrap();
+        }
+        let rows = seen.0.lock().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|(s, _, text)| (s.as_str(), text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("", "甲"),
+                ("c", "并行"),
+                ("", "乙"),
+                ("", "修订版"),
+                ("c", "。")
+            ]
+        );
+        assert!(!rows[0].1.is_empty());
+        assert_eq!(rows[0].1, rows[2].1);
+        assert_ne!(rows[0].1, rows[3].1);
+        assert_eq!(rows[1].1, rows[4].1);
+    }
+
+    #[tokio::test]
+    async fn r6_plan_modes_and_step_lists_are_notes_not_prompts() {
+        let updates = Updates::default();
+        let seen = Plans::default();
+        updates.begin("s");
+        let mode = |current: &str| {
+            json!({"sessionUpdate":"config_option_update","configOptions":[
+                {"configId":"collaboration_mode","currentValue":current}
+            ]})
+        };
+        for (source, u) in [
+            ("s", mode("default")),
+            ("s", mode("plan")),
+            ("s", mode("plan")),
+            ("c", mode("default")),
+            (
+                "s",
+                json!({"sessionUpdate":"plan_update","plan":{"type":"items","planId":"steps",
+                "entries":[{"status":"completed","content":"整理"},{"status":"in_progress","content":"验证"}]}}),
+            ),
+            (
+                "s",
+                json!({"sessionUpdate":"plan_removed","planId":"steps"}),
+            ),
+            ("s", mode("default")),
+        ] {
+            updates
+                .notice(
+                    "session/update",
+                    &json!({"sessionId":source,"update":u}),
+                    &seen,
+                )
+                .await
+                .unwrap();
+        }
+        let rows = seen.0.lock().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].2, "已进入计划模式");
+        assert_eq!(rows[1].2, "- 已完成 · 整理\n- 进行中 · 验证");
+        assert_eq!(rows[2].2, "已退出计划模式");
+    }
+
     impl Channel for Observer {
         async fn signal(&self, _: Signal) -> Result<Value> {
             Ok(Value::Null)
