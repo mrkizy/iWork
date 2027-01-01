@@ -11,6 +11,40 @@ const file = {
 };
 const advise = "请在总入口、回复或插话输入框添加附件。";
 
+it("AC33 A-2：检测结果到达后按厂商提示图片路径，适用于总入口、插话和答复", async () => {
+  const b = sample(1);
+  b.providers.codex.images = false;
+  b.letters.l1 = letter(1, "confirm", { question: "继续吗？" });
+  const { drop, change, call } = display(b);
+  const image = { ...file, name: "界面.png", mime: "image/png" };
+  const hint = /Codex 不支持直接接收图片，图片将以本机文件路径提供/;
+  drop({ files: [image] });
+  expect(screen.queryByText(hint)).toBeNull();
+  const reported = { ...b.providers.codex, image_support_known: true };
+  change("providers", "codex", reported);
+  expect(screen.getByText(hint)).toBeVisible();
+  change("providers", "codex", { ...reported, images: true });
+  expect(screen.queryByText(hint)).toBeNull();
+  change("providers", "codex", reported);
+  click("任务树");
+  click("测试任务1");
+  drop({ files: [image] });
+  expect(screen.getByText(hint)).toBeVisible();
+  click("发送");
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith("command", "interrupt", {
+      id: "t1",
+      text: "",
+      files: [image],
+    }),
+  );
+  click(/收件箱/);
+  drop({ files: [file] });
+  expect(screen.queryByText(hint)).toBeNull();
+  drop({ files: [image] });
+  expect(screen.getByText(hint)).toBeVisible();
+});
+
 it("I-5：答复完成得较晚时，不能把正在填写的另一封信切走", async () => {
   const b = sample(3);
   for (let i = 1; i <= 3; i++) b.letters["l" + i] = letter(i, "confirm", { question: "版本" + i });

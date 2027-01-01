@@ -12,6 +12,7 @@ pub struct SessionRequest {
     pub effort: String,
     pub prompt: String,
     pub input: String,
+    /// 仅附加已在 input 中给出、经过校验的文件的副本。接收端不支持图片时仍提供原路径。
     pub images: Vec<(String, Vec<u8>)>,
     pub tools: Vec<Value>,
 }

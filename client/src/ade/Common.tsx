@@ -218,8 +218,18 @@ function ImagePreview(p: { file: FileRef }) {
     </Show>
   );
 }
-export function Files(p: { items?: FileRef[]; remove?: (i: number) => void; preview?: boolean }) {
+export function Files(p: {
+  items?: FileRef[];
+  remove?: (i: number) => void;
+  preview?: boolean;
+  vendor?: string;
+}) {
   const v = useView();
+  const provider = () => (p.vendor ? v.board.providers[p.vendor] : undefined);
+  const pathOnly = () =>
+    provider()?.image_support_known &&
+    !provider()?.images &&
+    p.items?.some((f) => f.mime.startsWith("image/"));
   async function save(f: FileRef) {
     try {
       await v.io.call("save", "file", { name: f.name, keyword: JSON.stringify(f) });
@@ -252,6 +262,12 @@ export function Files(p: { items?: FileRef[]; remove?: (i: number) => void; prev
             </div>
           )}
         </For>
+        <Show when={pathOnly()}>
+          <span class="sub file-hint" role="status">
+            {provider()?.name} 不支持直接接收图片，
+            {p.remove ? "图片将以本机文件路径提供" : "图片以本机文件路径提供"}
+          </span>
+        </Show>
       </div>
     </Show>
   );
@@ -365,7 +381,7 @@ export function Composer(p: {
   });
   return (
     <div class="composer">
-      <Files items={a.files()} remove={busy() ? undefined : a.remove} />
+      <Files items={a.files()} vendor={runtime.vendor()} remove={busy() ? undefined : a.remove} />
       <textarea
         data-accept-files
         aria-label={p.home ? "说出想法" : "插话"}
@@ -410,7 +426,7 @@ export function Composer(p: {
   );
 }
 
-export function TimelineRow(p: { m: Message }) {
+export function TimelineRow(p: { m: Message; vendor?: string }) {
   const name = () => roleNames[p.m.role] ?? p.m.role;
   return (
     <div class="timeline-row" data-role={p.m.role}>
@@ -438,7 +454,7 @@ export function TimelineRow(p: { m: Message }) {
           <pre>{p.m.text}</pre>
         </details>
       </Show>
-      <Files items={p.m.files} preview />
+      <Files items={p.m.files} vendor={p.m.role === "user" ? p.vendor : undefined} preview />
     </div>
   );
 }

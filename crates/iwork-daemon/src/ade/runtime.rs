@@ -60,6 +60,7 @@ impl Channel for Catalog {
                 info.models = models;
                 info.efforts = efforts;
                 info.images = images;
+                info.image_support_known = true;
             }
             Signal::Quota(q) => info.quota = q,
             Signal::Model(model) => info.model = model,
@@ -362,6 +363,66 @@ impl Writer {
             tracing::warn!("elicitation channel closed")
         }
         Ok(())
+    }
+}
+
+#[test]
+fn ac33_a2_all_files_have_verified_paths_including_images_above_embedding_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files = Files(tmp.path().to_owned());
+    let png = b"\x89PNG\r\n\x1a\n";
+    let mut large = png.to_vec();
+    large.resize(4 * 1024 * 1024 + 1, 0);
+    let refs = [
+        files.put("小.png", png).unwrap(),
+        files.put("大.png", &large).unwrap(),
+        files.put("记录.txt", b"ok").unwrap(),
+    ];
+    let mut req = SessionRequest {
+        input: "原文".into(),
+        ..Default::default()
+    };
+    attachments(&mut req, &files, refs.iter().cloned()).unwrap();
+    assert!(req.input.starts_with("原文\n"));
+    assert_eq!(req.images, [("image/png".into(), png.to_vec())]);
+    for f in &refs {
+        let path = files.path(&f.sha256).unwrap();
+        assert!(
+            req.input
+                .contains(&format!("「{}」（{}）：{}", f.name, f.mime, path.display()))
+        );
+    }
+    std::fs::write(files.path(&refs[0].sha256).unwrap(), [0; 8]).unwrap();
+    let mut damaged = SessionRequest::default();
+    assert!(attachments(&mut damaged, &files, refs.into_iter()).is_err());
+    assert!(damaged.images.is_empty() && damaged.input.is_empty());
+}
+
+#[tokio::test]
+async fn ac33_unknown_image_support_is_distinct_from_a_negative_handshake() {
+    let state = Arc::new(Mutex::new(Provider::default()));
+    let catalog = Catalog(state.clone());
+    let old = serde_json::to_value(Provider::default()).unwrap();
+    assert!(old.get("image_support_known").is_none());
+    assert!(
+        !serde_json::from_value::<Provider>(old)
+            .unwrap()
+            .image_support_known
+    );
+    for images in [false, true] {
+        catalog
+            .signal(Signal::Started {
+                session: "s".into(),
+                model: "m".into(),
+                models: vec![],
+                efforts: vec![],
+                images,
+            })
+            .await
+            .unwrap();
+        let info = state.lock().unwrap();
+        assert!(info.image_support_known);
+        assert_eq!(info.images, images);
     }
 }
 

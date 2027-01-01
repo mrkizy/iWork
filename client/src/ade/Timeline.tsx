@@ -130,7 +130,11 @@ export function Timeline(p: { id: string }) {
           onSeek={seek}
           onReachOldest={() => void load()}
           resetToken={v.generation()}
-          renderRow={(id) => <Show when={message(id)}>{(m) => <TimelineRow m={m()} />}</Show>}
+          renderRow={(id) => (
+            <Show when={message(id)}>
+              {(m) => <TimelineRow m={m()} vendor={v.board.tasks[p.id]?.vendor} />}
+            </Show>
+          )}
         />
       </Show>
     </>

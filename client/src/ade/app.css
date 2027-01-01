@@ -91,6 +91,7 @@ main,.page,.home-main {display:flex;flex:1;min-height:0;min-width:0;flex-directi
 .placements button.candidate {text-align:left;display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--bd);border-radius:var(--r-md);padding:12px 15px}
 .placements .candidate:hover {background:var(--sel);border-color:var(--line)}
 .files {display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin:8px 0}
+.file-hint {flex-basis:100%;white-space:normal}
 .file-group {min-width:0}
 .file {display:flex;align-items:center;gap:6px;background:var(--surf2);border:1px solid var(--bd);border-radius:var(--r-sm);padding:4px 5px 4px 9px;max-width:300px}
 .file button:first-child {display:flex;align-items:center;gap:6px;font-size:var(--fs-sm2)}

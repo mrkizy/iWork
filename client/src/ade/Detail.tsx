@@ -104,7 +104,7 @@ function Meta(p: { task: Task }) {
         <h3>用户原话</h3>
         <p class="prose original">{t().original}</p>
       </Show>
-      <Files items={t().files} preview />
+      <Files items={t().files} vendor={t().vendor} preview />
       <Show when={t().background}>
         <h3>补充背景</h3>
         <p class="prose">{t().background}</p>

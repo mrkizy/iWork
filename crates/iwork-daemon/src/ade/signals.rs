@@ -272,6 +272,7 @@ impl Writer {
                         p.models = models;
                         p.efforts = efforts;
                         p.images = images;
+                        p.image_support_known = true;
                     }
                     Ok(())
                 })?;

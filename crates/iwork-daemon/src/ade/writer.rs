@@ -304,11 +304,18 @@ impl Writer {
                 self.detected = true;
                 self.change(|e| {
                     for mut p in providers {
-                        if let Some(old) = e.board.providers.get(&p.id).filter(|_| p.available) {
+                        if let Some(old) = e
+                            .board
+                            .providers
+                            .get(&p.id)
+                            .filter(|old| p.available && p.version == old.version)
+                        {
                             p.models.clone_from(&old.models);
                             p.model.clone_from(&old.model);
                             p.efforts.clone_from(&old.efforts);
                             p.quota.clone_from(&old.quota);
+                            p.images = old.images;
+                            p.image_support_known = old.image_support_known;
                         }
                         e.board.providers.insert(p.id.clone(), p);
                     }
@@ -327,6 +334,7 @@ impl Writer {
                         info.models = p.models;
                         info.efforts = p.efforts;
                         info.images = p.images;
+                        info.image_support_known = p.image_support_known;
                         info.model = p.model;
                         if !p.quota.is_empty() {
                             info.quota = p.quota;

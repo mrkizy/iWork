@@ -198,6 +198,7 @@ function fieldText(field: FormField | undefined, value: unknown): string {
 }
 
 function Answered(p: { l: Letter; answer: Answer }) {
+  const v = useView();
   const names = () =>
     p.answer.selected.map((i) => p.l.body.options?.[i]?.name ?? p.l.body.topics?.[i]?.title).join("、");
   const form = () => p.l.kind === "form" && p.answer.action === "accept";
@@ -225,7 +226,11 @@ function Answered(p: { l: Letter; answer: Answer }) {
           </For>
         </dl>
       </Show>
-      <Files items={p.answer.files} preview />
+      <Files
+        items={p.answer.files}
+        vendor={v.board.tasks[p.l.task]?.vendor ?? v.board.reception.vendor}
+        preview
+      />
     </section>
   );
 }
@@ -596,7 +601,7 @@ function LetterView(p: { id: string; after: () => void }) {
             <Notice bad>{error()}</Notice>
           </Show>
           <Show when={general()}>
-            <Files items={a.files()} remove={a.remove} />
+            <Files items={a.files()} vendor={task()?.vendor ?? v.board.reception.vendor} remove={a.remove} />
             <div class="reply-input">
               <textarea
                 data-accept-files

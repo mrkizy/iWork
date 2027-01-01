@@ -66,6 +66,8 @@ pub struct Provider {
     pub efforts: Vec<String>,
     pub quota: String,
     pub images: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub image_support_known: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

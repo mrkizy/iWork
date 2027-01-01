@@ -37,6 +37,7 @@ export type Provider = {
   efforts: string[];
   quota: string;
   images: boolean;
+  image_support_known?: boolean;
 };
 export type Settings = { parallel: number; vendor: Id; prompt: string; shortcut: string; autostart: boolean };
 export type Project = {

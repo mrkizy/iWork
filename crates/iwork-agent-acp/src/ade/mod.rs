@@ -39,7 +39,7 @@ impl AgentPort for Adapters {
         let wire = wire::connect(pipes, channel.clone(), req.tools.clone()).await?;
         let mut failure = wire.updates.problem.subscribe();
         let work = async {
-            let id = tokio::select! {
+            let (id, accepts_images) = tokio::select! {
                 opened = timeout(Duration::from_secs(90), open(&wire, vendor, &req, channel.as_ref())) =>
                     opened.map_err(|_| Fault::unavailable("建立厂商会话超时"))??,
                 _ = channel.cancelled() => return Err(Fault::new(Code::Cancelled,"建立会话已取消")),
@@ -47,7 +47,7 @@ impl AgentPort for Adapters {
             if req.input.is_empty() && req.images.is_empty() {
                 return Ok(());
             }
-            let run = prompt(&wire, &id, req);
+            let run = prompt(&wire, &id, prompt_content(req, accepts_images)?);
             tokio::pin!(run);
             tokio::select! {
                 biased;
@@ -106,7 +106,7 @@ async fn open<C: Channel>(
     v: Vendor,
     req: &SessionRequest,
     channel: &C,
-) -> Result<SessionId> {
+) -> Result<(SessionId, bool)> {
     let cx = &wire.cx;
     let caps = ClientCapabilities::new()
         .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()));
@@ -208,9 +208,6 @@ async fn open<C: Channel>(
         .as_ref()
         .and_then(|p| p.image.as_ref())
         .is_some();
-    if !images && !req.images.is_empty() {
-        return Err(Fault::invalid("当前厂商不接受图片"));
-    }
     channel
         .signal(Signal::Started {
             session: id.0.to_string(),
@@ -222,7 +219,7 @@ async fn open<C: Channel>(
             images,
         })
         .await?;
-    Ok(id)
+    Ok((id, images))
 }
 
 /// 设置模式没有可选分支。仅在任务显式指定时才设置其他值。
@@ -245,14 +242,23 @@ fn verify_config(v: Vendor, req: &SessionRequest, current: &serde_json::Value) -
     Ok(())
 }
 
-async fn prompt(wire: &Wire, id: &SessionId, request: SessionRequest) -> Result<()> {
-    let mut content = vec![ContentBlock::Text(TextContent::new(request.input))];
-    for (mime, data) in request.images {
-        content.push(ContentBlock::Image(ImageContent::new(
-            STANDARD.encode(data),
-            mime,
-        )))
+fn prompt_content(request: SessionRequest, accepts_images: bool) -> Result<Vec<ContentBlock>> {
+    if !accepts_images && !request.images.is_empty() && request.input.trim().is_empty() {
+        return Err(Fault::invalid("当前厂商不接受图片，且缺少文件路径"));
     }
+    let mut content = vec![ContentBlock::Text(TextContent::new(request.input))];
+    if accepts_images {
+        for (mime, data) in request.images {
+            content.push(ContentBlock::Image(ImageContent::new(
+                STANDARD.encode(data),
+                mime,
+            )))
+        }
+    }
+    Ok(content)
+}
+
+async fn prompt(wire: &Wire, id: &SessionId, mut content: Vec<ContentBlock>) -> Result<()> {
     wire.updates.begin(id.0.as_ref());
     loop {
         let turn = PromptRequest::new(id.clone(), content);
@@ -272,6 +278,29 @@ async fn prompt(wire: &Wire, id: &SessionId, request: SessionRequest) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ac33_a2_image_blocks_are_supplemental_to_the_path() {
+        let request = || SessionRequest {
+            input: "原文\n附件「图.png」（image/png）：/data/attachments/image".into(),
+            images: vec![("image/png".into(), vec![0, 1, 2])],
+            ..Default::default()
+        };
+        for supported in [true, false] {
+            let parts = prompt_content(request(), supported).unwrap();
+            let content = serde_json::to_value(&parts).unwrap();
+            assert_eq!(content[0]["text"], request().input);
+            if supported {
+                assert_eq!(parts.len(), 2);
+                assert_eq!(content[1]["data"], "AAEC");
+            } else {
+                assert_eq!(parts.len(), 1);
+            }
+        }
+        let mut missing = request();
+        missing.input.clear();
+        assert!(prompt_content(missing, false).is_err());
+    }
 
     #[test]
     fn r5_r7_only_set_the_mode_by_default_and_pass_explicit_choices() {

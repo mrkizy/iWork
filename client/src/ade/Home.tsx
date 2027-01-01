@@ -105,7 +105,7 @@ function IdeaCard(p: { idea: Idea }) {
       <div class="user-line">
         <div>
           <p class="prose">{p.idea.original.text}</p>
-          <Files items={p.idea.original.files} />
+          <Files items={p.idea.original.files} vendor={p.idea.vendor} />
         </div>
       </div>
       <div class="row idea-meta">
