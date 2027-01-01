@@ -369,16 +369,25 @@ fn interrupted_run_never_exposes_unchecked() {
             assert!(std::time::Instant::now() < deadline, "核对没开始");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        // SAFETY：只对自己起的子进程发信号
-        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        // 先中断装配主体，否则核对被杀后，装配有机会开始走失败清理，测不到断点。
+        // 在 wait 前处理整组，组长仍由这里持有。不要按路径匹配进程。见 ADR 0071。
+        let pid = child.id();
+        let stage_name = format!(".staging-{pid}");
+        let before_kill = dist_entries(&i.dist);
+        let stop = child.kill();
+        // SAFETY：process_group(0) 将子进程放入只属于这一轮测试的新进程组。
+        let group = unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        let group_error = (group < 0).then(std::io::Error::last_os_error);
         let status = child.wait().unwrap();
         let mut err = String::new();
         std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut err).unwrap();
-        // 卡住的 sleep 留着也不影响；收掉它
-        let _ = Command::new("pkill")
-            .arg("-f")
-            .arg(hang.to_str().unwrap())
-            .status();
+        if let Some(error) = &group_error {
+            assert_eq!(
+                error.raw_os_error(),
+                Some(libc::ESRCH),
+                "终止测试组 {pid} 失败：{error}"
+            );
+        }
         assert_eq!(digest_tree(&i.product()), good, "成品路径上还是原来的好包");
         let staging = dist_entries(&i.dist)
             .iter()
@@ -387,8 +396,11 @@ fn interrupted_run_never_exposes_unchecked() {
             use std::os::unix::process::ExitStatusExt;
             if status.signal() == Some(libc::SIGKILL) {
                 assert!(
-                    staging,
-                    "被 kill -9 时删不到暂存：{:?}",
+                    stop.is_ok()
+                        && before_kill.contains(&stage_name)
+                        && staging
+                        && i.dist.join(&stage_name).is_dir(),
+                    "装配 {pid} 的暂存没有保留，杀前 {before_kill:?}，主体 {stop:?}，组 {group_error:?}，核对 {err}，杀后 {:?}",
                     dist_entries(&i.dist)
                 );
                 killed_in_check = true;
