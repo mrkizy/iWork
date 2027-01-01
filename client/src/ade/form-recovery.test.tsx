@@ -31,6 +31,29 @@ function question() {
   });
 }
 
+it("I-5 R-6：切页继续填写厂商表单，已提交的表单不带入其他信件", async () => {
+  const b = sample(2);
+  b.letters.l1 = question();
+  b.letters.l2 = { ...question(), id: "l2", task: "t2", title: "第二份表单", created: 2 };
+  const { call } = display(b);
+  const field = () => screen.getByRole("combobox", { name: /图案/ });
+  click(/收件箱/);
+  fireEvent.change(field(), { target: { value: "moon" } });
+  click("总入口");
+  click(/收件箱/);
+  expect(field()).toHaveValue("moon");
+  click("提交答复");
+  await waitFor(() => expect(field()).toHaveValue(""));
+  expect(call).toHaveBeenCalledWith(
+    "command",
+    "reply",
+    expect.objectContaining({
+      id: "l1",
+      answer: expect.objectContaining({ fields: { symbol: "moon" } }),
+    }),
+  );
+});
+
 it("I-3 I-5 R-6：后台中断后在同一封信原样答复，状态更新之前不能代填答案", async () => {
   const b = sample(1);
   b.letters.l1 = { ...question(), source: "runtime_interrupted" };

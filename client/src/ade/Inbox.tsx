@@ -336,19 +336,18 @@ function LetterView(p: { id: string; after: () => void }) {
   const task = () => v.board.tasks[l().task];
   const kind = () => l().kind;
   const can = () => l().state === "pending";
-  const [selected, choose] = createSignal<number[]>([]);
-  const [text, type] = createSignal("");
-  const [action, decide] = createSignal("");
+  const state = v.inputs.answer(l());
+  const [selected, choose] = state.selected;
+  const [text, type] = state.text;
+  const [action, decide] = state.action;
   const [error, fail] = createSignal("");
-  const [busy, waiting] = createSignal(false);
-  const [fields, fill] = createSignal<Table<unknown>>(
-    Object.fromEntries(
-      Object.entries(body().requestedSchema?.properties ?? {})
-        .filter(([, f]) => f.default !== undefined || f.type === "boolean")
-        .map(([k, f]) => [k, f.default ?? false]),
-    ),
-  );
-  const a = createAttachments();
+  const [busy, waiting] = state.busy;
+  const [fields, fill] = state.fields;
+  const a = createAttachments(state);
+  let visible = true;
+  onCleanup(() => {
+    visible = false;
+  });
   let input: HTMLTextAreaElement | undefined;
   function toggle(i: number) {
     if (!can()) return;
@@ -376,7 +375,7 @@ function LetterView(p: { id: string; after: () => void }) {
     fail("");
     try {
       await v.cmd("reply", { id: p.id, answer, files: a.files() });
-      p.after();
+      if (visible) p.after();
     } catch (e) {
       v.notify(`答复「${title}」时出错。${errorText(e)}`);
     } finally {
@@ -384,7 +383,7 @@ function LetterView(p: { id: string; after: () => void }) {
     }
   }
   async function read() {
-    if (await v.act("read_letter", { id: p.id })) p.after();
+    if ((await v.act("read_letter", { id: p.id })) && visible) p.after();
   }
   const all = () => body().topics?.map((_, i) => i) ?? [];
   function key(e: KeyboardEvent) {
@@ -605,6 +604,7 @@ function LetterView(p: { id: string; after: () => void }) {
                 aria-label="回复内容"
                 ref={input}
                 rows={2}
+                disabled={busy()}
                 value={text()}
                 onPaste={a.paste}
                 onInput={(e) => type(e.currentTarget.value)}
@@ -612,7 +612,12 @@ function LetterView(p: { id: string; after: () => void }) {
                   kind() === "review" ? "填写退回意见，或附上验收说明…" : "补充说明，也可以只用文字答复…"
                 }
               />
-              <IconButton icon="paperclip" label="添加附件" onClick={a.pick} />
+              <IconButton
+                icon="paperclip"
+                label="添加附件"
+                onClick={a.pick}
+                disabled={busy() || !!a.pending()}
+              />
             </div>
           </Show>
           <div class="row actions wrap">

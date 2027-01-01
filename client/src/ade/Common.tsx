@@ -15,6 +15,7 @@ import { Icon } from "../ui/Icon";
 import { Markdown } from "../ui/Markdown";
 import { useView } from "./controller";
 import { ComposerRuntime, useComposerRuntime } from "./ComposerRuntime";
+import type { Input } from "./inputs";
 import {
   formatSize,
   roleNames,
@@ -256,12 +257,13 @@ export function Files(p: { items?: FileRef[]; remove?: (i: number) => void; prev
   );
 }
 
-export function createAttachments() {
+export function createAttachments(state: Input) {
   const v = useView();
-  const [files, setFiles] = createSignal<FileRef[]>([]);
-  const [pending, setPending] = createSignal(0);
+  const [files, setFiles] = state.files;
+  const [pending, setPending] = state.pending;
   const append = (fs: FileRef[]) => setFiles((a) => [...a, ...fs]);
   const remove = (index: number) => setFiles((fs) => fs.filter((_, i) => i !== index));
+  const sent = (count: number) => setFiles((files) => files.slice(count));
   async function load(fn: () => Promise<FileRef[]>) {
     setPending((n) => n + 1);
     try {
@@ -303,7 +305,7 @@ export function createAttachments() {
       v.drop({});
     }
   });
-  return { files, pending, remove, pick, paste, clear: () => setFiles([]) };
+  return { files, pending, remove, pick, paste, sent };
 }
 
 export function Composer(p: {
@@ -314,12 +316,13 @@ export function Composer(p: {
   disabled?: boolean;
 }) {
   const v = useView();
-  const a = createAttachments();
+  const state = v.inputs.composer(p.task?.id);
+  const a = createAttachments(state);
   const runtime = useComposerRuntime(() => p.task);
-  const [saving, setSaving] = createSignal(false);
+  const [saving, setSaving] = state.saving;
   const problem = () => p.home && v.projects().some((proj) => !proj.missing) && runtime.issue();
-  const [text, type] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const [text, type] = state.text;
+  const [busy, setBusy] = state.busy;
   let input!: HTMLTextAreaElement;
   function resize() {
     if (!input) return;
@@ -337,11 +340,13 @@ export function Composer(p: {
   );
   async function send() {
     if (!allowed()) return;
+    const files = a.files();
     setBusy(true);
     try {
-      if (await p.onSend(text(), a.files())) {
+      if (await p.onSend(text(), files)) {
         type("");
-        a.clear();
+        // 本次发送之后拖进来的文件属于下一条消息。
+        a.sent(files.length);
         queueMicrotask(resize);
       }
     } finally {
@@ -359,7 +364,7 @@ export function Composer(p: {
   });
   return (
     <div class="composer">
-      <Files items={a.files()} remove={a.remove} />
+      <Files items={a.files()} remove={busy() ? undefined : a.remove} />
       <textarea
         data-accept-files
         aria-label={p.home ? "说出想法" : "插话"}
@@ -381,7 +386,7 @@ export function Composer(p: {
         }}
       />
       <div class="composer-tools">
-        <Button class="iw-pill" variant="ghost" onClick={a.pick} disabled={!!a.pending()}>
+        <Button class="iw-pill" variant="ghost" onClick={a.pick} disabled={busy() || !!a.pending()}>
           <Icon name="paperclip" />
           {a.pending() ? "正在添加" : "添加附件"}
         </Button>

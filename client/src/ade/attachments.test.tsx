@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@solidjs/testing-library";
+import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { expect, it, vi } from "vitest";
 import { click, display, letter, sample } from "./test-kit";
 
@@ -10,6 +10,140 @@ const file = {
   sha256: "abc",
 };
 const advise = "请在总入口、回复或插话输入框添加附件。";
+
+it("I-5：答复完成得较晚时，不能把正在填写的另一封信切走", async () => {
+  const b = sample(3);
+  for (let i = 1; i <= 3; i++) b.letters["l" + i] = letter(i, "confirm", { question: "版本" + i });
+  const { call } = display(b);
+  click(/收件箱/);
+  let sent!: (result: unknown) => void;
+  call.mockImplementationOnce(() => new Promise((resolve) => (sent = resolve)));
+  click("同意");
+  fireEvent.click(screen.getByRole("option", { name: /请决定3/ }));
+  fireEvent.input(screen.getByLabelText("回复内容"), { target: { value: "保留这条" } });
+  sent({ seq: 2, replayed: false });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(screen.getByLabelText("回复内容")).toHaveValue("保留这条");
+  expect(screen.getByText("版本3")).toBeVisible();
+});
+
+it("O-1 A-2：发送失败后原文与附件仍可见，可以调整后再次发送", async () => {
+  const { call, drop } = display();
+  call.mockRejectedValueOnce(new Error("已失去连接"));
+  const text = "失败也不丢失";
+  fireEvent.input(screen.getByLabelText("说出想法"), { target: { value: text } });
+  drop({ files: [file] });
+  click("发送");
+  expect(await screen.findByText(/已失去连接/)).toBeVisible();
+  click("任务树");
+  click("总入口");
+  expect(screen.getByLabelText("说出想法")).toHaveValue(text);
+  expect(screen.getByText(file.name)).toBeVisible();
+  click("发送");
+  await waitFor(() => expect(screen.getByLabelText("说出想法")).toHaveValue(""));
+  expect(call).toHaveBeenLastCalledWith("command", "submit_idea", { text, files: [file] });
+});
+
+it("O-1 O-8 T-13 A-2：切页与唤起保留未发送的想法，任务插话和附件按任务隔开", async () => {
+  const { drop, focus, call } = display(sample(2));
+  const write = (label: string, value: string) =>
+    fireEvent.input(screen.getByLabelText(label), { target: { value } });
+  write("说出想法", "总入口的话");
+  drop({ files: [file] });
+  click("任务树");
+  click("测试任务2");
+  expect(screen.getByLabelText("插话")).toHaveValue("");
+  expect(screen.queryByText(file.name)).toBeNull();
+  write("插话", "只给任务二");
+  const other = { ...file, name: "插话.txt", id: "second" };
+  drop({ files: [other] });
+  focus();
+  expect(screen.getByLabelText("说出想法")).toHaveValue("总入口的话");
+  expect(screen.getByText(file.name)).toBeVisible();
+  expect(screen.queryByText(other.name)).toBeNull();
+  click("任务树");
+  click(/测试任务1.*样例库/);
+  click("测试任务1");
+  expect(screen.getByLabelText("插话")).toHaveValue("");
+  expect(screen.queryByText(other.name)).toBeNull();
+  click("关闭详情");
+  click(/测试任务2.*样例库/);
+  click("测试任务2");
+  expect(screen.getByLabelText("插话")).toHaveValue("只给任务二");
+  expect(screen.getByText(other.name)).toBeVisible();
+  click("发送");
+  await waitFor(() => expect(screen.getByLabelText("插话")).toHaveValue(""));
+  expect(call).toHaveBeenCalledWith("command", "interrupt", { id: "t2", text: "只给任务二", files: [other] });
+  click("关闭详情");
+  click("测试任务2");
+  expect(screen.queryByText(other.name)).toBeNull();
+  expect(screen.getByLabelText("插话")).toHaveValue("");
+});
+
+it("I-5 A-2：切信保留各自正在填写的答复、附件和选项，原信答完即释放", async () => {
+  const b = sample(2);
+  b.letters.l1 = letter(1, "choice", {
+    options: [
+      { name: "甲", effect: "第一项", cost: "低" },
+      { name: "乙", effect: "第二项", cost: "高" },
+    ],
+  });
+  b.letters.l2 = letter(2, "confirm", { question: "第二封" });
+  const { drop, call, change } = display(b);
+  click(/收件箱/);
+  const field = () => screen.getByLabelText("回复内容");
+  fireEvent.keyDown(document.body, { key: "2" });
+  fireEvent.input(field(), { target: { value: "只给一" } });
+  drop({ files: [file] });
+  fireEvent.keyDown(document.body, { key: "ArrowDown" });
+  expect(field()).toHaveValue("");
+  expect(screen.queryByText(file.name)).toBeNull();
+  fireEvent.input(field(), { target: { value: "只给二" } });
+  fireEvent.keyDown(document.body, { key: "ArrowUp" });
+  expect(field()).toHaveValue("只给一");
+  expect(screen.getByText(file.name)).toBeVisible();
+  fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith("command", "reply", {
+      id: "l1",
+      answer: { action: "", text: "只给一", selected: [1], fields: null },
+      files: [file],
+    }),
+  );
+  change("letters", "l1", { ...b.letters.l1, state: "answered" });
+  expect(field()).toHaveValue("只给二");
+  change("letters", "l1", b.letters.l1);
+  fireEvent.click(screen.getByRole("option", { name: /请决定1/ }));
+  expect(field()).toHaveValue("");
+  expect(screen.queryByText(file.name)).toBeNull();
+});
+
+it("A-2 O-1：附件选择或发送迟到时不跨页串用，正在发送的内容不能重发", async () => {
+  const { call, drop } = display(sample(1));
+  let finishPick!: (files: (typeof file)[]) => void;
+  call.mockImplementationOnce(() => new Promise((resolve) => (finishPick = resolve)));
+  click("添加附件");
+  click("任务树");
+  click("测试任务1");
+  finishPick([file]);
+  await Promise.resolve();
+  expect(screen.queryByText(file.name)).toBeNull();
+  click("总入口");
+  expect(await screen.findByText(file.name)).toBeVisible();
+  let sent!: (value: unknown) => void;
+  call.mockImplementationOnce(() => new Promise((resolve) => (sent = resolve)));
+  fireEvent.input(screen.getByLabelText("说出想法"), { target: { value: "发送一次" } });
+  click("发送");
+  click("设置");
+  click("总入口");
+  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+  drop({ files: [{ ...file, id: "extra", name: "下一条.txt" }] });
+  sent({ seq: 1, replayed: false });
+  await waitFor(() => expect(screen.getByLabelText("说出想法")).toHaveValue(""));
+  expect(screen.queryByText(file.name)).toBeNull();
+  expect(screen.getByText("下一条.txt")).toBeVisible();
+});
 
 it("A-2：在设置页拖入文件不覆盖草稿，也不会自动夹带到下一封答复", () => {
   const b = sample();

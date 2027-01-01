@@ -2,6 +2,7 @@ import { batch, createContext, createMemo, createSignal, useContext } from "soli
 import { createStore, produce, reconcile } from "solid-js/store";
 import { json, type Transport } from "../bridge/call";
 import type { AdeViewPatch } from "../gen/iwork/v1/ade_pb";
+import { createInputs } from "./inputs";
 import {
   blank,
   errorText,
@@ -23,6 +24,7 @@ export const useView = () => useContext(Context)!;
 
 export function createView(io: Transport, notify: (s: string) => void) {
   const [board, set] = createStore<Board>(blank());
+  const inputs = createInputs(board);
   const [page, show] = createSignal<Page>("home");
   const [diagnostic, setDiagnostic] = createSignal("");
   const [generation, reloaded] = createSignal(0);
@@ -109,6 +111,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
       }
       if (p.snapshotJson.length) {
         set(reconcile(json<Board>(p.snapshotJson)));
+        inputs.prune();
         setStreams(reconcile({}));
         setReady(true);
         setDiagnostic("");
@@ -145,6 +148,8 @@ export function createView(io: Transport, notify: (s: string) => void) {
             else table[id] = json(change.valueJson);
           }),
         );
+        if (key === "tasks") inputs.pruneTask(id);
+        if (key === "letters") inputs.pruneLetter(id);
         if (change.removed && (key === "tasks" || key === "ideas")) {
           prune(id, () => true);
           if (detail() === id) selectDetail("");
@@ -192,6 +197,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const providerFor = (t: Task) => board.providers[t.vendor];
   return {
     board,
+    inputs,
     page,
     navigate,
     projects,
