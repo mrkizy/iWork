@@ -1,5 +1,22 @@
 # 安装包界面测试
 
+## 首次运行冒烟
+
+macOS 上先从 `client/` 执行 `pnpm tauri build` 生成未签发的应用包。回到仓库根目录后运行以下命令。先进入 `client/` 让 Corepack 选中项目指定的 pnpm 版本。测试身份只传给这条命令，避免修改自己的 Git 配置。
+
+```bash
+(
+  cd client &&
+  GIT_AUTHOR_NAME='iWork CI' GIT_AUTHOR_EMAIL='ci@localhost' \
+  GIT_COMMITTER_NAME='iWork CI' GIT_COMMITTER_EMAIL='ci@localhost' \
+  pnpm e2e:webview
+)
+```
+
+脚本使用临时目录，经过界面确认后初始化示例仓库，再从首次提交读回文件。缺少显式身份时，应用会撤回新建的 `.git` 并提示“没有配置提交身份”。这时脚本可能报“未出现 example”。要确认这项测试通过，须核对整条命令的退出码，宿主单独输出 `TEST EXECUTE SUCCEEDED` 只说明 XCTest 成功结束。
+
+## 交互与故障演练
+
 macOS 上用 Xcode 的应用托管测试。先在 client 下跑 `pnpm tauri build`，再回仓库根目录。需要桌面会话，已登录的真实 CLI，以及全新的测试目录。测试项目应独立建库，不能选用户的项目。只用未签发的本机构建作为宿主，不将测试目标编入应用。测试后台用包内的 `iwork-daemon`，以独立进程先行启动，保持自己的厂商环境。在另一轮冷启动中另验由桌面自己拉起后台。
 
 ```bash

@@ -8,7 +8,7 @@ iWork 是本机运行的开发环境。把想法发到**总入口**，去**收�
 
 ## 安装和首次打开
 
-1. 准备 Git，在要开发的仓库确认 `git var GIT_AUTHOR_IDENT` 和 `git var GIT_COMMITTER_IDENT` 可用。初始化新仓库也需要 Git 提交身份。
+1. 准备 Git，在要开发的仓库或准备初始化的目录中[核对提交身份](#核对提交身份)。已有仓库的局部设置只对该仓库生效。
 2. 在**同一个系统用户**下安装并用厂商自己的流程登录 Claude Code ≥ 2.1.327、Codex ≥ 0.166.0。可在终端运行 `claude --version`、`claude auth status`、`codex --version` 和 `codex login status` 核实。请勿把登录信息放进项目地址或消息中。应用包已带 Node.js 和两个 ACP 适配器。
 3. 核对发行文件的 SHA-256。按下表安装与你的处理器和操作系统匹配的包。升级前先读[备份和回退](#备份和回退)。
 4. 打开「设置」，查看两家厂商的状态、模型和额度。无法获取的数值显示为「—」。没有登录或版本过低的厂商不能选择。修复后点重新检测。默认厂商起初为 Claude Code，只有 Codex 可用时先改为 Codex 并保存。用户自己的 MCP 不要占用名字 `iwork`。
@@ -19,6 +19,18 @@ iWork 是本机运行的开发环境。把想法发到**总入口**，去**收�
 | Ubuntu 24.04 / arm64 | 在包所在目录执行 `sudo apt install ./iwork_0.1.0_arm64.deb`。再用普通用户从应用列表打开 iWork，或运行 `/opt/iwork/iwork-client`。 |
 
 安装需要整包替换，不能把新旧客户端、后台或适配器混装。当前不支持 Windows。Linux 的快捷键、桌面角标和通知还取决于桌面环境与系统授权。
+
+### 核对提交身份
+
+在项目目录的终端运行以下命令。成功时显示“Git 提交身份可用”。命令只检查当前环境，不打印姓名和邮箱，也不修改配置。
+
+```sh
+git -c user.useConfigOnly=true var GIT_AUTHOR_IDENT >/dev/null &&
+git -c user.useConfigOnly=true var GIT_COMMITTER_IDENT >/dev/null &&
+echo 'Git 提交身份可用'
+```
+
+初始化时，iWork 要求 Git 使用明确设置的身份，不接受从用户名和主机名推断的邮箱。如果应用提示“没有配置提交身份”，请检查 Git 的 `user.name` 和 `user.email` 是否对这个目录生效。只在某个终端导出的环境变量可能无法传到从桌面启动的后台。补齐身份后可在原目录重试。
 
 ## 跑完第一个任务
 
