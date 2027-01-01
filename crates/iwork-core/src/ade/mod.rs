@@ -148,7 +148,11 @@ impl<'a> Edit<'a> {
             )));
         }
         if self.board.settings.vendor != s.vendor {
-            ensure_provider(self.board, &s.vendor)?
+            ensure_provider(self.board, &s.vendor)?;
+            // 旧项目可能没有记录当初选模型时的厂商。先按更换前的设置补齐。
+            for p in self.board.projects.values_mut() {
+                p.remember_defaults_vendor(&self.board.settings.vendor);
+            }
         }
         self.board.settings = s;
         Ok(())

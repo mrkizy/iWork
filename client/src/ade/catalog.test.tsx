@@ -5,6 +5,76 @@ import { click, display, sample } from "./test-kit";
 const selector = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "输入框模型" });
 const list = () => Array.from(selector().options, (o) => [o.value, o.disabled]);
 
+function twoCatalogs() {
+  const b = sample();
+  Object.assign(b.providers.claude, { available: true, reason: "", models: ["actual", "another"] });
+  Object.assign(b.projects.p, { vendor: "", model_vendor: "codex", model: "actual", effort: "low" });
+  return b;
+}
+
+it("A-3 R-7：新任务标明项目默认值，另一家同名的模型和强度不沿用", () => {
+  const b = twoCatalogs();
+  display(b);
+  click("任务树");
+  click("新建任务");
+  const form = within(screen.getByRole("dialog"));
+  fireEvent.click(form.getByText("模型、思考强度"));
+  const field = (name: string) => form.getByRole<HTMLSelectElement>("combobox", { name });
+  const option = (name: string) => field(name).selectedOptions[0].textContent;
+  expect(option("模型")).toBe("项目默认 · actual");
+  expect(option("思考强度")).toBe("项目默认 · low");
+  fireEvent.change(field("厂商"), { target: { value: "claude" } });
+  expect(option("模型")).toBe("跟随厂商");
+  expect(option("思考强度")).toBe("跟随厂商");
+  fireEvent.change(field("厂商"), { target: { value: "codex" } });
+  expect(option("模型")).toBe("项目默认 · actual");
+});
+
+it.each([
+  ["模型", "actual"],
+  ["思考强度", "low"],
+])("A-3 V-4：手动任务明确指定%s后切全局不串用", (name, value) => {
+  const b = twoCatalogs();
+  const { change } = display(b);
+  click("任务树");
+  click("新建任务");
+  const form = within(screen.getByRole("dialog"));
+  fireEvent.click(form.getByText("模型、思考强度"));
+  const field = (name: string) => form.getByRole<HTMLSelectElement>("combobox", { name });
+  fireEvent.change(field(name), { target: { value } });
+  change("settings", "global", { ...b.settings, vendor: "claude" });
+  expect(field("厂商")).toHaveValue("codex");
+  expect(field(name)).toHaveValue(value);
+});
+
+it.each([false, true])("A-3：跟随全局后仅保留原厂商设置，改选新模型 %s", async (replace) => {
+  const b = twoCatalogs();
+  b.settings.vendor = "claude";
+  const { call } = display(b);
+  click("设置");
+  expect(screen.getByText("仅 Codex 使用 · actual · low")).toBeVisible();
+  click("编辑");
+  const form = within(screen.getByRole("dialog"));
+  expect(form.getByText(/已为 Codex 保留/)).toBeVisible();
+  const model = form.getByRole<HTMLSelectElement>("combobox", { name: "模型" });
+  expect(model).toHaveValue("");
+  expect(form.getByRole("combobox", { name: "思考强度" })).toHaveValue("");
+  if (replace) fireEvent.change(model, { target: { value: "actual" } });
+  fireEvent.click(form.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      "command",
+      "project_settings",
+      expect.objectContaining({
+        vendor: "",
+        model_vendor: replace ? "claude" : "codex",
+        model: "actual",
+        effort: replace ? "" : "low",
+      }),
+    ),
+  );
+});
+
 it("A-3 R-7：可选值和名称取自厂商，显示别名的版本，发送原始值", async () => {
   const b = sample();
   const source = {

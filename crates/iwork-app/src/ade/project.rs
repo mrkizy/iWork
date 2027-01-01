@@ -174,6 +174,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
         if let Some(old) = self.edit.board.projects.get(&id) {
             project.pinned = old.pinned;
             project.vendor.clone_from(&old.vendor);
+            project.model_vendor.clone_from(&old.model_vendor);
             project.model.clone_from(&old.model);
             project.effort.clone_from(&old.effort);
             project.checks.clone_from(&old.checks);
@@ -187,6 +188,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
         if op == "project_settings" && !vendor.is_empty() {
             ensure_provider(self.edit.board, vendor)?;
         }
+        let global = &self.edit.board.settings.vendor;
         let p = self
             .edit
             .board
@@ -198,10 +200,8 @@ impl<W: Workspaces> Application<'_, '_, W> {
             "remove_project" => p.removed = true,
             "pin_project" => p.pinned = !p.pinned,
             "project_settings" => {
-                p.vendor = vendor.into();
-                p.model = optional(arg, "model").into();
-                p.effort = optional(arg, "effort").into();
                 let cmds: Vec<String> = serde_json::from_value(arg["checks"].clone())?;
+                save_defaults(p, global, arg)?;
                 p.checks = cmds
                     .into_iter()
                     .filter(|cmd| !cmd.trim().is_empty())
@@ -211,4 +211,26 @@ impl<W: Workspaces> Application<'_, '_, W> {
         }
         Ok(())
     }
+}
+
+fn save_defaults(p: &mut Project, global: &str, arg: &Value) -> Result<()> {
+    let vendor = optional(arg, "vendor");
+    let model = optional(arg, "model");
+    let effort = optional(arg, "effort");
+    let source = optional(arg, "model_vendor");
+    let current = if vendor.is_empty() { global } else { vendor };
+    let unchanged = p.vendor == vendor && p.model == model && p.effort == effort;
+    if unchanged && (source.is_empty() || source == p.defaults_vendor(global)) {
+        p.remember_defaults_vendor(global);
+        return Ok(());
+    }
+    if !source.is_empty() && source != current && (!model.is_empty() || !effort.is_empty()) {
+        return Err(Fault::conflict("默认厂商已更改，请重新选择模型和思考强度"));
+    }
+    p.vendor = vendor.into();
+    p.model = model.into();
+    p.effort = effort.into();
+    p.model_vendor.clear();
+    p.remember_defaults_vendor(global);
+    Ok(())
 }

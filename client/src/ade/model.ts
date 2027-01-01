@@ -52,10 +52,14 @@ export type Project = {
   missing: boolean;
   last_active: number;
   vendor: Id;
+  model_vendor?: Id;
   model: string;
   effort: string;
   checks: string[];
 };
+export function defaultsVendor(project: Project, global: string) {
+  return project.vendor || project.model_vendor || global;
+}
 export type Task = {
   id: Id;
   project: Id;

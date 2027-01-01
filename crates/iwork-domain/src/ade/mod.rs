@@ -101,9 +101,32 @@ pub struct Project {
     pub missing: bool,
     pub last_active: Time,
     pub vendor: Id,
+    /// 跟随全局设置时，保留选定模型或思考强度时的厂商。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_vendor: Id,
     pub model: String,
     pub effort: String,
     pub checks: Vec<String>,
+}
+
+impl Project {
+    pub fn defaults_vendor<'a>(&'a self, global: &'a str) -> &'a str {
+        if !self.vendor.is_empty() {
+            &self.vendor
+        } else if !self.model_vendor.is_empty() {
+            &self.model_vendor
+        } else {
+            global
+        }
+    }
+
+    pub fn remember_defaults_vendor(&mut self, global: &str) {
+        if !self.vendor.is_empty() || (self.model.is_empty() && self.effort.is_empty()) {
+            self.model_vendor.clear();
+        } else if self.model_vendor.is_empty() {
+            self.model_vendor = global.to_owned();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

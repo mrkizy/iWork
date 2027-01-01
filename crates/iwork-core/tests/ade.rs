@@ -448,6 +448,44 @@ fn i5_retry_does_not_execute_the_same_reply_as_another_new_input() {
 
 proptest::proptest! {
     #[test]
+    fn a3_r7_child_defaults_follow_the_selected_provider_despite_global_switches(
+        switches in proptest::collection::vec(proptest::bool::ANY, 0..16),
+        explicit_model in proptest::bool::ANY,
+        explicit_effort in proptest::bool::ANY,
+        fixed_project in proptest::bool::ANY,
+        cross in proptest::bool::ANY,
+    ) {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 1, next);
+        let parent = active(&mut e);
+        let project = if cross { "b" } else { "a" };
+        let p = e.board.projects.get_mut(project).unwrap();
+        if fixed_project {
+            p.vendor = "b".into();
+        }
+        p.model = "from-project".into();
+        p.effort = "deep".into();
+        for choose_second in switches {
+            let mut settings = e.board.settings.clone();
+            settings.vendor = if choose_second { "b" } else { "a" }.into();
+            e.settings(settings).unwrap();
+        }
+        for vendor in ["", "a", "b"] {
+            let mut child = draft();
+            child.project = project.into();
+            child.vendor = vendor.into();
+            if explicit_model { child.model = "chosen".into(); }
+            if explicit_effort { child.effort = "low".into(); }
+            let planned = plan(&e, &parent, child).unwrap();
+            let t = &planned[0];
+            let same = (vendor == "b") == fixed_project;
+            proptest::prop_assert_eq!(&t.vendor, if vendor == "b" { "b" } else { "a" });
+            proptest::prop_assert_eq!(&t.model, if explicit_model { "chosen" } else if same { "from-project" } else { "" });
+            proptest::prop_assert_eq!(&t.effort, if explicit_effort { "low" } else if same { "deep" } else { "" });
+        }
+    }
+
+    #[test]
     fn i5_r4_preparation_failure_keeps_unsent_order_across_recovery(
         first in 1usize..12,
         later in 0usize..8,

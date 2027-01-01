@@ -241,6 +241,99 @@ fn o1_o4_o5_composer_choice_survives_the_queue_and_both_placement_paths() {
 }
 
 #[test]
+fn a3_r7_do_not_apply_a_project_model_or_effort_to_a_different_vendor() {
+    let mut b = board();
+    b.providers.insert(
+        "other".into(),
+        Provider {
+            id: "other".into(),
+            available: true,
+            models: vec!["shared".into()],
+            ..Default::default()
+        },
+    );
+    b.providers.get_mut("v").unwrap().models = vec!["shared".into()];
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    a.user(
+        "project_settings",
+        json!({"id":"A", "vendor":"", "model":"shared", "effort":"deep", "checks":[]}),
+        vec![],
+    )
+    .unwrap();
+
+    let mut observed = Vec::new();
+    for (global, chosen) in [("v", "other"), ("other", ""), ("other", "v"), ("v", "")] {
+        let mut settings = a.edit.board.settings.clone();
+        settings.vendor = global.into();
+        a.edit.settings(settings).unwrap();
+        let mut draft = candidate("A");
+        draft["vendor"] = json!(chosen);
+        let response = a.user("create_task", draft, vec![]).unwrap();
+        let t = a.edit.task(response["ids"][0].as_str().unwrap()).unwrap();
+        observed.push((t.vendor.clone(), t.model.clone(), t.effort.clone()));
+    }
+    let values = |v: &str, m: &str, e: &str| (v.to_owned(), m.to_owned(), e.to_owned());
+    assert_eq!(
+        observed,
+        [
+            values("other", "", ""),
+            values("other", "", ""),
+            values("v", "shared", "deep"),
+            values("v", "shared", "deep")
+        ]
+    );
+}
+
+#[test]
+fn a3_old_defaults_survive_switch_relocation_and_check_edits_without_rebinding() {
+    let mut b = board();
+    b.providers.insert(
+        "other".into(),
+        Provider {
+            available: true,
+            ..Default::default()
+        },
+    );
+    let p = b.projects.get_mut("A").unwrap();
+    p.effort = "strong".into();
+    let mut e = Edit::new(&mut b, 7, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    let mut settings = a.edit.board.settings.clone();
+    settings.vendor = "other".into();
+    a.edit.settings(settings).unwrap();
+    a.register(Project {
+        id: "A".into(),
+        path: "moved".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut changes = json!({"id":"A","model_vendor":"v","effort":"strong","checks":["test"]});
+    a.user("project_settings", changes.clone(), vec![]).unwrap();
+    let p = &a.edit.board.projects["A"];
+    assert_eq!(p.checks, ["test"]);
+    assert_eq!(serde_json::to_value(p).unwrap()["model_vendor"], "v");
+
+    changes["model"] = json!("changed-before-global-switch");
+    assert!(a.user("project_settings", changes.clone(), vec![]).is_err());
+    changes["model_vendor"] = json!("other");
+    changes["effort"] = json!("");
+    a.user("project_settings", changes.clone(), vec![]).unwrap();
+    let source =
+        |b: &Board| serde_json::to_value(&b.projects["A"]).unwrap()["model_vendor"].clone();
+    assert_eq!(source(a.edit.board), "other");
+    changes["model"] = json!("");
+    a.user("project_settings", changes, vec![]).unwrap();
+    assert!(source(a.edit.board).is_null());
+}
+
+#[test]
 fn v1_r7_composer_rejects_stale_choices_and_preserves_defaults() {
     let mut b = board();
     b.providers.get_mut("v").unwrap().models = vec!["m1".into()];

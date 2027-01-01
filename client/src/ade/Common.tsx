@@ -118,6 +118,7 @@ export function ProviderSelect(props: {
 }
 export function ModelFields(p: {
   vendor: string;
+  inherited?: { model: string; effort: string };
   model: string;
   setModel: (m: string) => void;
   effort: string;
@@ -131,11 +132,16 @@ export function ModelFields(p: {
   return (
     <div class="form-pair">
       <Field name="模型">
-        <ModelSelect provider={info()} value={p.model} onChange={(el) => p.setModel(el.value)} />
+        <ModelSelect
+          provider={info()}
+          inherited={p.inherited?.model}
+          value={p.model}
+          onChange={(el) => p.setModel(el.value)}
+        />
       </Field>
       <Field name="思考强度">
         <select class="iw-select" value={p.effort} onChange={(e) => p.setEffort(e.currentTarget.value)}>
-          <option value="">跟随厂商</option>
+          <option value="">{p.inherited?.effort ? "项目默认 · " + p.inherited.effort : "跟随厂商"}</option>
           <For each={options(info()?.efforts, p.effort)}>
             {(m) => (
               <option value={m} selected={m === p.effort}>

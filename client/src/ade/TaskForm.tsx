@@ -3,7 +3,7 @@ import { ConfirmDialog } from "../ui/Dialog";
 import { Switch } from "../ui/Switch";
 import { Field, ModelFields, Notice, ProjectSelect, ProviderSelect } from "./Common";
 import { useView } from "./controller";
-import { errorText, vendorLocked, type Task } from "./model";
+import { defaultsVendor, errorText, vendorLocked, type Task } from "./model";
 
 export type TaskSeed = { parent?: Task; basedOn?: Task };
 
@@ -27,6 +27,16 @@ export function TaskForm(p: { seed: TaskSeed; close: () => void }) {
   const [busy, saving] = createSignal(false);
   const inherited = () => parent?.vendor || v.board.projects[project()]?.vendor || v.board.settings.vendor;
   const actual = () => vendor() || inherited();
+  const defaults = () => {
+    const current = v.board.projects[project()];
+    return current && defaultsVendor(current, v.board.settings.vendor) === actual() ? current : undefined;
+  };
+  function choose(update: (s: string) => void) {
+    return (value: string) => {
+      if (value) setVendor(actual());
+      update(value);
+    };
+  }
   const dependencies = () =>
     Object.values(v.board.tasks).filter((t) => t.root === parent?.root && t.id !== parent?.id);
   async function save() {
@@ -149,10 +159,11 @@ export function TaskForm(p: { seed: TaskSeed; close: () => void }) {
           <div class="stack small">
             <ModelFields
               vendor={actual()}
+              inherited={defaults()}
               model={model()}
-              setModel={setModel}
+              setModel={choose(setModel)}
               effort={effort()}
-              setEffort={setEffort}
+              setEffort={choose(setEffort)}
             />
             <Show when={parent && dependencies().length}>
               <Field name="前置任务（可多选）">

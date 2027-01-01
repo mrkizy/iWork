@@ -123,7 +123,7 @@ impl Edit<'_> {
                 &self.board.settings.vendor,
             ]);
             ensure_provider(self.board, &vendor)?;
-            let same = p.vendor.is_empty() || p.vendor == vendor;
+            let same = p.defaults_vendor(&self.board.settings.vendor) == vendor;
             let id = (self.id)();
             let root = parent.map_or_else(|| id.clone(), |t| t.root.clone());
             for dep in &d.prerequisites {

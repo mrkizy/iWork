@@ -134,6 +134,98 @@ fn failed_migration_rolls_back_the_whole_import() {
 }
 
 #[test]
+fn a3_project_defaults_and_global_switch_commit_and_replay_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().to_owned());
+    let mut store = TaskStore::open(&dir, 1, "a").unwrap();
+    let empty = store.load().unwrap();
+    let mut old = empty.clone();
+    let p = Project {
+        id: "p".into(),
+        model: "old".into(),
+        ..Default::default()
+    };
+    assert!(
+        serde_json::to_value(&p)
+            .unwrap()
+            .get("model_vendor")
+            .is_none()
+    );
+    old.projects.insert(p.id.clone(), p);
+    let receipt = json!({});
+    let saved = store
+        .commit(Commit {
+            key: "create",
+            actor: "user",
+            at: 2,
+            previous: &empty,
+            current: &old,
+            answer: &receipt,
+            records: &[],
+        })
+        .unwrap();
+    let mut after = store.load().unwrap();
+    assert_eq!(after, old);
+    after
+        .projects
+        .get_mut("p")
+        .unwrap()
+        .remember_defaults_vendor("a");
+    after.settings.vendor = "b".into();
+    let switch = || Commit {
+        key: "switch",
+        actor: "user",
+        at: 3,
+        previous: &old,
+        current: &after,
+        answer: &receipt,
+        records: &[],
+    };
+    let db = Connection::open(dir.db_path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER stop_switch BEFORE UPDATE ON ade_projection
+        WHEN NEW.collection='settings' BEGIN SELECT RAISE(ABORT,'injected'); END;",
+    )
+    .unwrap();
+    assert!(store.commit(switch()).is_err());
+    drop(store);
+    let mut store = TaskStore::open(&dir, 4, "b").unwrap();
+    assert_eq!(store.load().unwrap(), old);
+    assert_eq!(store.head().unwrap(), saved.last);
+    assert!(store.receipt("switch").unwrap().is_none());
+    db.execute_batch("DROP TRIGGER stop_switch").unwrap();
+    let result = store.commit(switch()).unwrap();
+    assert_eq!(result.last, saved.last + 2);
+    drop(store);
+    let mut store = TaskStore::open(&dir, 5, "a").unwrap();
+    assert!(store.commit(switch()).unwrap().replayed);
+    assert_eq!(store.load().unwrap(), after);
+    let events = store.replay(saved.last, result.last, 3).unwrap();
+    assert_eq!(events.len(), 2);
+    let mut folded = old;
+    for event in events {
+        let Event::AdeChanged(change) = event.event.unwrap().event.unwrap() else {
+            panic!()
+        };
+        match change.collection.as_str() {
+            "projects" => {
+                folded.projects.insert(
+                    change.id,
+                    serde_json::from_slice(&change.value_json).unwrap(),
+                );
+            }
+            "settings" => folded.settings = serde_json::from_slice(&change.value_json).unwrap(),
+            _ => panic!(),
+        }
+    }
+    assert_eq!(folded, after);
+    assert_eq!(
+        folded.projects["p"].defaults_vendor(&folded.settings.vendor),
+        "a"
+    );
+}
+
+#[test]
 fn i5_failed_write_is_atomic_and_duplicate_returns_same_receipt_after_reboot() {
     let root = tempfile::tempdir().unwrap();
     let dir = DataDir::from_root(root.path().into());

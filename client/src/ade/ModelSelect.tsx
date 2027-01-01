@@ -19,6 +19,7 @@ export function modelMissing(provider: Provider | undefined, id: string) {
 
 export function ModelSelect(p: {
   provider?: Provider;
+  inherited?: string;
   value: string;
   compact?: boolean;
   disabled?: boolean;
@@ -26,6 +27,11 @@ export function ModelSelect(p: {
 }) {
   const models = () => p.provider?.models ?? [];
   const loading = () => p.provider?.catalog_status === "loading";
+  function defaultText() {
+    if (p.inherited) return "项目默认 · " + modelLabel(p.provider, p.inherited);
+    if (loading() && !p.value) return "正在获取模型…";
+    return p.compact ? "模型 · 跟随厂商" : "跟随厂商";
+  }
   let select!: HTMLSelectElement;
   // 浏览器删掉原选项时会把选中值改成第一项。即使整个列表被替换，也要回显原选择。
   createEffect(() => {
@@ -41,7 +47,7 @@ export function ModelSelect(p: {
       onChange={(e) => p.onChange(e.currentTarget)}
     >
       <option value="" selected={!p.value}>
-        {loading() && !p.value ? "正在获取模型…" : p.compact ? "模型 · 跟随厂商" : "跟随厂商"}
+        {defaultText()}
       </option>
       <Show when={modelMissing(p.provider, p.value)}>
         <option disabled selected value={p.value}>

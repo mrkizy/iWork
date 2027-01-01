@@ -6,7 +6,7 @@ import { Switch } from "../ui/Switch";
 import { Empty, Field, ModelFields, Notice, ProviderSelect, Title } from "./Common";
 import { catalogNotice, modelLabel } from "./ModelSelect";
 import { useView } from "./controller";
-import { errorText, type Project, type Settings as Config } from "./model";
+import { defaultsVendor, errorText, type Project, type Settings as Config } from "./model";
 
 const addModes = [
   ["add_project", "打开本机文件夹"],
@@ -19,24 +19,21 @@ function ProjectFiles(p: { project: Project }) {
   const [names, setNames] = createSignal<string[]>([]);
   const [problem, report] = createSignal("");
   createEffect(
-    on(
-      [() => p.project.path, () => p.project.missing, v.ready, v.generation],
-      () => {
-        setNames([]);
-        report("");
-        if (p.project.missing || !v.ready()) return;
-        let active = true;
-        onCleanup(() => (active = false));
-        void v.query<string[]>("project_files", { id: p.project.id }).then(
-          (files) => {
-            if (active) setNames(files);
-          },
-          (e) => {
-            if (active) report(errorText(e));
-          },
-        );
-      },
-    ),
+    on([() => p.project.path, () => p.project.missing, v.ready, v.generation], () => {
+      setNames([]);
+      report("");
+      if (p.project.missing || !v.ready()) return;
+      let active = true;
+      onCleanup(() => (active = false));
+      void v.query<string[]>("project_files", { id: p.project.id }).then(
+        (files) => {
+          if (active) setNames(files);
+        },
+        (e) => {
+          if (active) report(errorText(e));
+        },
+      );
+    }),
   );
   return (
     <>
@@ -318,8 +315,14 @@ function Add(p: { close: () => void; project?: Project; folder: string }) {
 export function ProjectSettings(props: { p: Project; close: () => void }) {
   const v = useView();
   const [vendor, setVendor] = createSignal(props.p.vendor);
-  const [model, setModel] = createSignal(props.p.model);
-  const [effort, setEffort] = createSignal(props.p.effort);
+  const current = () => vendor() || v.board.settings.vendor;
+  const [choice, setChoice] = createSignal({
+    model_vendor: defaultsVendor(props.p, v.board.settings.vendor),
+    model: props.p.model,
+    effort: props.p.effort,
+  });
+  const retained = () => choice().model_vendor !== current() && !!(choice().model || choice().effort);
+  const values = () => (retained() ? { model: "", effort: "" } : choice());
   const [checks, setChecks] = createSignal(props.p.checks.join("\n"));
   const [error, fail] = createSignal("");
   async function save() {
@@ -327,8 +330,7 @@ export function ProjectSettings(props: { p: Project; close: () => void }) {
       await v.cmd("project_settings", {
         id: props.p.id,
         vendor: vendor(),
-        model: model(),
-        effort: effort(),
+        ...choice(),
         checks: checks().split("\n"),
       });
       props.close();
@@ -352,17 +354,23 @@ export function ProjectSettings(props: { p: Project; close: () => void }) {
             empty="跟随全局设置"
             onChange={(s) => {
               setVendor(s);
-              setModel("");
-              setEffort("");
+              setChoice({ model_vendor: current(), model: "", effort: "" });
             }}
           />
         </Field>
+        <Show when={retained()}>
+          <Notice>
+            已为 {v.providerName(choice().model_vendor)} 保留{" "}
+            {[choice().model, choice().effort].filter(Boolean).join(" · ")}。 选择 {v.providerName(current())}{" "}
+            的模型或思考强度将替换这组设置。
+          </Notice>
+        </Show>
         <ModelFields
-          vendor={vendor() || v.board.settings.vendor}
-          model={model()}
-          setModel={setModel}
-          effort={effort()}
-          setEffort={setEffort}
+          vendor={current()}
+          model={values().model}
+          setModel={(model) => setChoice({ ...values(), model_vendor: current(), model })}
+          effort={values().effort}
+          setEffort={(effort) => setChoice({ ...values(), model_vendor: current(), effort })}
         />
         <Field name="检查命令" hint="每行一条，在任务工作区中依次执行。遇错停止，总时限 30 分钟。">
           <textarea
@@ -394,6 +402,14 @@ function SettingRow(p: { title: string; hint?: string; children: JSX.Element }) 
 
 export function Settings() {
   const v = useView();
+  function projectHint(p: Project) {
+    const name = [p.model, p.effort].filter(Boolean).join(" · ");
+    if (!name) return "跟随厂商";
+    const source = defaultsVendor(p, v.board.settings.vendor);
+    return source === (p.vendor || v.board.settings.vendor)
+      ? name
+      : "仅 " + v.providerName(source) + " 使用 · " + name;
+  }
   const [edit, open] = createSignal<Project>();
   const [draft, change] = createSignal<Config>({ ...v.board.settings });
   const [changed, mark] = createSignal(false);
@@ -535,7 +551,7 @@ export function Settings() {
           <section class="panel">
             <For each={v.projects()} fallback={<span class="sub">添加项目后可设置默认模型和检查命令。</span>}>
               {(p) => (
-                <SettingRow title={p.name} hint={p.model || "跟随厂商"}>
+                <SettingRow title={p.name} hint={projectHint(p)}>
                   <Button onClick={() => open(p)}>编辑</Button>
                 </SettingRow>
               )}
