@@ -56,6 +56,39 @@ it("O-1 O-5 V-1 A-2 A-3：输入框就地选厂商和模型，保留附件、草
   expect(b.settings.vendor).toBe("claude");
 });
 
+it("O-1 V-1：不可用时就地给出可选厂商，显式选择保留草稿，不代发或改默认", async () => {
+  const b = sample();
+  b.settings.vendor = "claude";
+  const { call, drop, change } = display(b);
+  const input = screen.getByLabelText("说出想法");
+  const file = { id: "f", name: "附件.txt", size: 3, mime: "text/plain", sha256: "abc" };
+  fireEvent.input(input, { target: { value: "未发的文字" } });
+  drop({ files: [file] });
+  const alternative = () => screen.queryByRole("button", { name: "使用 Codex" });
+  expect(alternative()).toBeVisible();
+  change("providers", "codex", { ...b.providers.codex, available: false, reason: "不可用" });
+  expect(alternative()).toBeNull();
+  change("providers", "codex", { ...b.providers.codex, available: true, reason: "" });
+  expect(vendorBox()).toHaveValue("");
+  alternative()!.focus();
+  click("使用 Codex");
+  await waitFor(() => expect(input).toHaveFocus());
+  expect(vendorBox()).toHaveValue("codex");
+  expect(input).toHaveValue("未发的文字");
+  expect(screen.getByText("附件.txt")).toBeVisible();
+  expect(b.settings.vendor).toBe("claude");
+  expect(alternative()).toBeNull();
+  expect(call).not.toHaveBeenCalled();
+  click("发送");
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith("command", "submit_idea", {
+      text: "未发的文字",
+      files: [file],
+      vendor: "codex",
+    }),
+  );
+});
+
 it("R-7 O-5：选模型即指定其厂商，切换清空旧模型，恢复默认时不发多余参数", async () => {
   const b = sample();
   b.providers.claude = { ...b.providers.claude, available: true, reason: "", models: ["other"] };

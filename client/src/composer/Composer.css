@@ -52,7 +52,7 @@
 .runtime-option select:disabled {cursor:default}
 .runtime-option:has(select:disabled) {color:var(--tx3)}
 .runtime-option:first-child select:disabled:only-child {padding-right:11px}
-.runtime-issue {display:flex;align-items:center;gap:8px;font-size:var(--fs-sm2);color:var(--tx2);padding:7px 5px 0;overflow-wrap:anywhere}
+.runtime-issue {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:var(--fs-sm2);color:var(--tx2);padding:7px 5px 0;overflow-wrap:anywhere}
 .runtime-issue button {flex:none}
 .detail-compose .key-note {display:none}
 .iw-send {

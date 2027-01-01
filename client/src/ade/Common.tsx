@@ -417,6 +417,22 @@ export function Composer(p: {
       <Show when={problem()}>
         <div class="runtime-issue" role="status">
           <span>{problem()}</span>
+          <Show when={runtime.provider()?.available === false}>
+            <For each={Object.values(v.board.providers).filter((provider) => provider.available)}>
+              {(provider) => (
+                <Button
+                  variant="link"
+                  disabled={!!p.disabled || busy()}
+                  onClick={() => {
+                    void runtime.select({ vendor: provider.id, model: "" });
+                    input.focus();
+                  }}
+                >
+                  使用 {provider.name}
+                </Button>
+              )}
+            </For>
+          </Show>
           <Button variant="link" onClick={() => v.act("detect", {}, "已开始重新检测")}>
             重新检测
           </Button>
