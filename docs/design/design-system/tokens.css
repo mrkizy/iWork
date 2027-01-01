@@ -236,6 +236,7 @@
   --r-2xl: 18px; /* 弹窗、主输入框 */
   --r-pill: 999px;
 
+  --drawer-edge: linear-gradient(90deg,transparent,rgba(0,0,0,.02) 35%,rgba(0,0,0,.1));
   --shadow-seg: 0 1px 2px rgba(0,0,0,.12);
   --shadow-pop: 0 12px 32px rgba(20,25,35,.16);
   --shadow-tip: 0 12px 30px rgba(0,0,0,.18);

@@ -27,7 +27,7 @@
 .zoom>button:nth-child(2) {font-variant-numeric:tabular-nums;text-align:center;min-width:45px;font-size:var(--fs-sm2)}
 .drawer-scrim {position:absolute;inset:0;display:flex;justify-content:flex-end;background:color-mix(in srgb,var(--scrim) 55%, transparent);z-index:30}
 .drawer {position:relative;display:flex;flex-direction:column;width:min(640px,94%);background:var(--bg);border-left:1px solid var(--bd);min-height:0}
-.drawer::before {content:"";pointer-events:none;position:absolute;inset:0 100% 0 auto;width:54px;background:linear-gradient(90deg,transparent,rgba(0,0,0,.02) 35%,rgba(0,0,0,.1))}
+.drawer::before {content:"";pointer-events:none;position:absolute;inset:0 100% 0 auto;width:54px;background:var(--drawer-edge)}
 .drawer-top {padding:17px 23px 12px}
 .drawer-top h2 {margin:7px 0 16px;overflow-wrap:anywhere;user-select:text}
 .drawer .tabs {padding:0 22px;border-bottom:1px solid var(--bd);display:flex;gap:22px;flex:none}
