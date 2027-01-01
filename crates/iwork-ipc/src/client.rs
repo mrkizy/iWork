@@ -462,7 +462,7 @@ impl Client {
         &self.welcome
     }
 
-    /// 命令与不写视图的查询（`ReadArtifact`、`ListModels`）：future 带回 `Response`。
+    /// 命令与并行查询（含 ADE 查询）通过 future 直接取得 `Response`。
     pub async fn request(&self, body: pb::request::Body) -> Result<pb::Response, ClientError> {
         match &body {
             pb::request::Body::Command(_) => {}

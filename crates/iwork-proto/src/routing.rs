@@ -1,8 +1,7 @@
-//! 事件路由与查询分道：后台与客户端都要读的两份协议事实（T03 方案 2.8）。
+//! 后台与客户端共用的事件路由与查询分道约定。
 //!
-//! - [`StreamKey`]：订阅范围与事件之间唯一的匹配依据。范围 → 键、事件 → 键两张表在
-//!   `iwork-app::subscription`（真值在领域层的 `StreamKind`），`iwork-ipc` 只做覆盖匹配，不解释键的含义。
-//!   放在这里是因为 app 与 ipc 都要用它，而 app 不能依赖 ipc、ipc 不能依赖 domain。
+//! - [`StreamKey`] 用于匹配订阅和事件。后台将 ADE 订阅和事件映射到同一条流。
+//!   `iwork-ipc` 只做覆盖匹配，不解释键的含义。
 //! - [`query_lane`]：哪些查询的结果会写进客户端的视图。服务端据此决定查询走「交接」还是并行查询道，
 //!   客户端据此决定结果从 `Incoming` 还是从 future 出来；两端读同一张表。
 
@@ -10,7 +9,7 @@ use std::borrow::Cow;
 
 use crate::pb::query::Kind as QueryKind;
 
-/// 路由键。`kind` 是领域 `StreamKind` 的蛇形名（如 `"conversation"`），ipc 当不透明字符串；
+/// 路由键。`kind` 是流的标识（如 `"ade"`），IPC 当作不透明字符串。
 /// `id` 为 `None` 表示整类（范围一侧：覆盖这一类的全部实体；事件一侧：整类一条流，如设置）。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StreamKey {
@@ -47,7 +46,7 @@ pub enum QueryLane {
     /// 结果会成为某个视图的成员或内容，事件也会改同一份东西：走事件流的交接，
     /// 结果插在流里 `QueryResult.seq` 的位置，客户端按到达顺序应用。
     ViewQuery,
-    /// 结果不进视图（制品字节、运行时给的模型列表）：并行执行，结果直接交给发起方。
+    /// 并行执行，结果直接交给发起方。ADE 客户端取得快照后从快照序号订阅。
     SideQuery,
 }
 
@@ -67,7 +66,7 @@ pub fn query_lane(kind: &QueryKind) -> QueryLane {
         | QueryKind::ListSecurityLists(_)
         | QueryKind::GetSettings(_)
         | QueryKind::ListAnchors(_) => QueryLane::ViewQuery,
-        // 检查目录：某一刻盘上的样子，不是事件推出来的状态，不进视图的全序（T09 方案 15.2）
+        // 保留旧查询的通道路由以便协议兼容，后台只受理 ADE 查询。
         QueryKind::Ade(_)
         | QueryKind::ReadArtifact(_)
         | QueryKind::ListModels(_)

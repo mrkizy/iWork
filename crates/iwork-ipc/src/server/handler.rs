@@ -1,4 +1,4 @@
-//! 服务端对外接口（方案 2.10）：T04 组合、T10 实现 [`RequestHandler`]、daemon 实现 [`EventSource`]。
+//! 服务端对外接口。后台服务实现 [`RequestHandler`] 和 [`EventSource`]。
 
 use std::future::Future;
 use std::sync::Arc;
@@ -17,8 +17,7 @@ pub struct ConnectionContext {
     /// pid 与用户；路径只进审计，不给 handler。
     pub peer: PeerSummary,
     pub client_kind: pb::ClientKind,
-    /// 第 2 步（签名 / 安装映像）是否真的查过。发布构建恒为 true；T10 的 `ExecuteUserAction`、
-    /// `ReadArtifact` 受理断言它。
+    /// 是否已完成签名或安装映像校验。发布构建恒为 true。
     pub signature_checked: bool,
 }
 
@@ -54,7 +53,7 @@ pub trait RequestHandler: Send + Sync + 'static {
     fn connection_closed(&self, ctx: &ConnectionContext) -> impl Future<Output = ()> + Send;
 }
 
-/// 带路由的持久事件：实时推送与历史补发都是它，`routes` 由同一个 `iwork_app::subscription::routes_for` 算出。
+/// 带路由的持久事件。后台对实时推送和历史补发使用相同的路由键。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutedEvent {
     pub event: pb::PersistedEvent,
@@ -110,11 +109,11 @@ pub trait EventSource: Send + Sync + 'static {
     /// 存储里已持久化的最高 seq。
     fn head_seq(&self) -> impl Future<Output = Result<u64, SourceError>> + Send;
 
-    /// 范围 → 路由键。纯映射，实现方转调 `iwork_app::subscription::scope_streams`。空表示范围无效。
+    /// 将订阅范围映射为路由键。空表示范围无效。
     fn scope_streams(&self, scope: &pb::SubscriptionScope) -> Vec<StreamKey>;
 
     /// 读 `(from, to]` 里、匹配这些键的持久事件，按 seq 递增，最多 `limit` 条；每条带 `routes`，
-    /// 由与实时推送同一个 `routes_for` 算出。返回的总字节建议不超过 1MiB（至少一条）。
+    /// 路由算法必须与实时推送一致。返回的总字节建议不超过 1MiB（至少一条）。
     fn replay(
         &self,
         keys: &[StreamKey],
