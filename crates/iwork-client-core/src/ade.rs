@@ -120,7 +120,7 @@ async fn query(
 }
 
 impl Desktop {
-    /// 窗口已建立时与网页并行连接。页面先到则由它自行拨号。
+    /// 与窗口创建并行握手。页面先到则由它自行拨号。
     pub async fn prepare(&self) {
         let Ok(mut connection) = self.connection.try_lock() else {
             return;
