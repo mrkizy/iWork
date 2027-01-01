@@ -212,6 +212,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![attach, upload, ui_intent])
         .setup(|app| {
             let _window = main_window(app).build()?;
+            let client = app.state::<Desktop>().inner().clone();
+            tauri::async_runtime::spawn(async move { client.prepare().await });
             #[cfg(target_os = "linux")]
             rendering::configure(&_window);
             Ok(())

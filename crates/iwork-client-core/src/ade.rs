@@ -28,9 +28,16 @@ fn describe(e: DialError) -> String {
     }
 }
 
+/// 预连接和当前页面按顺序使用同一个拨号器。只保留握手结果，不预读页面数据。
+struct Connection {
+    dialer: AppDialer<DesktopParts>,
+    prepared: Option<std::result::Result<(Client, Incoming), DialError>>,
+}
+
 #[derive(Clone)]
 pub struct Desktop {
     client: watch::Sender<Option<Arc<Client>>>,
+    connection: Arc<Mutex<Connection>>,
     generation: watch::Sender<u64>,
     uploading: Arc<Mutex<()>>,
 }
@@ -38,6 +45,10 @@ impl Default for Desktop {
     fn default() -> Self {
         Self {
             client: watch::channel(None).0,
+            connection: Arc::new(Mutex::new(Connection {
+                dialer: AppDialer::new(DesktopParts::new(env!("CARGO_PKG_VERSION"))),
+                prepared: None,
+            })),
             generation: watch::channel(0).0,
             uploading: Arc::default(),
         }
@@ -109,6 +120,16 @@ async fn query(
 }
 
 impl Desktop {
+    /// 窗口已建立时与网页并行连接。页面先到则由它自行拨号。
+    pub async fn prepare(&self) {
+        let Ok(mut connection) = self.connection.try_lock() else {
+            return;
+        };
+        if *self.generation.borrow() == 0 && connection.prepared.is_none() {
+            connection.prepared = Some(connection.dialer.dial().await);
+        }
+    }
+
     fn connected(&self) -> Result<Arc<Client>> {
         self.client
             .borrow()
@@ -163,13 +184,22 @@ impl Desktop {
     }
 
     pub async fn attach(&self, send: impl Fn(pb::AdeViewPatch) -> bool + Send + Sync + 'static) {
-        self.generation.send_modify(|g| *g = g.wrapping_add(1));
         let mut stop = self.generation.subscribe();
-        let mut dialer = AppDialer::new(DesktopParts::new(env!("CARGO_PKG_VERSION")));
+        let mut page = 0;
+        self.generation.send_modify(|g| {
+            *g = g.wrapping_add(1);
+            page = *g;
+        });
+        // 等前一个页面彻底退出，再发布新连接。排队期间被替换的页面不再拨号。
+        let mut connection = self.connection.lock().await;
         let work = async {
             let mut delay = 250;
             loop {
-                let result = match dialer.dial().await {
+                let opened = match connection.prepared.take() {
+                    Some(first) => first,
+                    None => connection.dialer.dial().await,
+                };
+                let result = match opened {
                     Err(e) => {
                         tracing::warn!("连不上后台服务");
                         Err(fault(describe(e)))
@@ -199,7 +229,12 @@ impl Desktop {
                 delay = (delay * 2).min(5000);
             }
         };
-        tokio::select! {_ = stop.changed()=>{},_ = work=>{}}
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|current| *current != page) => {},
+            _ = work => {},
+        }
+        self.client.send_replace(None);
     }
 
     async fn listen(
