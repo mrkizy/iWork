@@ -28,8 +28,10 @@ impl Updates {
             .map_err(|_| Fault::internal("读取原生计划失败"))
     }
 
-    pub fn opened(&self, options: &Value) -> Result<()> {
+    pub fn opened(&self, options: &Value, vendor: super::Vendor) -> Result<()> {
         self.plans()?.opened(options);
+        self.work
+            .send_modify(|w| w.autonomous_results = vendor.autonomous_results);
         Ok(())
     }
 
@@ -98,9 +100,15 @@ impl Updates {
             }
             let change = rx.changed();
             match deadline {
-                Some(at) => tokio::time::timeout_at(at, change)
-                    .await
-                    .map_err(|_| Fault::unavailable("提交答复后厂商没有恢复执行，请核对会话"))?,
+                Some(at) => match tokio::time::timeout_at(at, change).await {
+                    Ok(changed) => changed,
+                    Err(_) => {
+                        let mut result = Ok(());
+                        self.work.send_modify(|w| result = w.expire(at));
+                        result?;
+                        continue;
+                    }
+                },
                 None => change.await,
             }
             .map_err(|_| Fault::unavailable("后台活动通道中断"))?;
@@ -297,6 +305,7 @@ mod lifecycle_tests {
     use tokio::time::timeout;
 
     struct Observer;
+    mod background;
     #[derive(Default)]
     struct Plans(std::sync::Mutex<Vec<(String, String, String)>>);
     impl Channel for Plans {

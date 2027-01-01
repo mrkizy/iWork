@@ -16,6 +16,8 @@ pub struct Vendor {
     pub version: &'static str,
     pub cli_var: &'static str,
     pub minimum: [u32; 3],
+    // 清空后台列表后，原厂可能不经新提示主动开一轮回报。
+    pub autonomous_results: bool,
     auth: &'static [&'static str],
 }
 
@@ -29,6 +31,7 @@ pub const VENDORS: [Vendor; 2] = [
         version: "0.120.1",
         cli_var: "CLAUDE_CODE_EXECUTABLE",
         minimum: [2, 1, 327],
+        autonomous_results: true,
         auth: &["auth", "status", "--json"],
     },
     Vendor {
@@ -40,6 +43,7 @@ pub const VENDORS: [Vendor; 2] = [
         version: "2.18.0",
         cli_var: "CODEX_PATH",
         minimum: [0, 166, 0],
+        autonomous_results: false,
         auth: &["login", "status"],
     },
 ];

@@ -267,7 +267,7 @@ async fn configure(
         }
     }
     verify_config(v, req, &current)?;
-    wire.updates.opened(&current)?;
+    wire.updates.opened(&current, v)?;
     contract::verified(wire.connection);
     if !req.tools.is_empty() {
         timeout(Duration::from_secs(15), async {

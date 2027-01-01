@@ -5,8 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::Instant;
 
+const START_LIMIT: Duration = Duration::from_secs(90);
+
+#[derive(Clone, Copy)]
+enum Start {
+    // 已发送的提示或异步答复必须获厂商接收。
+    Requested(Instant),
+    // 最后一项后台工作退出后，厂商可能自行开始一轮回报。见 ADR 0070。
+    Autonomous(Instant),
+}
+
 #[derive(Default)]
 pub(super) struct Activity {
+    pub(super) autonomous_results: bool,
     idle: bool,
     terminal: Option<Result<()>>,
     background: bool,
@@ -15,8 +26,7 @@ pub(super) struct Activity {
     // 空闲时的异步拒答只回到适配器。等所有问题和后台工作都结束，再向本会话交代结果。
     declined: Vec<String>,
     flushing: bool,
-    // 前台已空闲时接受异步问题，适配器会自行启动续接回合。
-    pending_start: Option<Instant>,
+    pending_start: Option<Start>,
 }
 
 impl Activity {
@@ -31,15 +41,31 @@ impl Activity {
         if u["sessionUpdate"] != "state_update" {
             return;
         }
+        let had_background = self.background;
         if let Some(items) = u["background"].as_array() {
             self.background = !items.is_empty();
         }
+        let reason = u["stopReason"].as_str();
+        if matches!(self.pending_start, Some(Start::Autonomous(_)))
+            && (self.background || reason.is_some())
+        {
+            self.pending_start = None;
+        }
         match u["state"].as_str() {
             Some("idle") => {
-                self.idle = true;
-                if let Some(reason) = u["stopReason"].as_str() {
+                if let Some(reason) = reason {
                     self.terminal = Some(outcome(reason, &u["error"]));
+                } else if self.autonomous_results
+                    && self.idle
+                    && had_background
+                    && !self.background
+                    && self.pending_start.is_none()
+                    && matches!(self.terminal, Some(Ok(())))
+                {
+                    // 空列表只是后台快照。后续的 running 比它晚到，期间不能断开连接或催交。
+                    self.pending_start = Some(Start::Autonomous(Instant::now() + START_LIMIT));
                 }
+                self.idle = true;
             }
             Some("running" | "requires_action") => {
                 self.idle = false;
@@ -80,7 +106,7 @@ impl Activity {
     }
 
     fn expect_turn(&mut self) {
-        self.pending_start = Some(Instant::now() + Duration::from_secs(90));
+        self.pending_start = Some(Start::Requested(Instant::now() + START_LIMIT));
     }
 
     pub(super) fn resume(&mut self) -> Result<()> {
@@ -122,7 +148,21 @@ impl Activity {
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.pending_start
+        self.pending_start.map(|start| match start {
+            Start::Requested(at) | Start::Autonomous(at) => at,
+        })
+    }
+
+    pub(super) fn expire(&mut self, at: Instant) -> Result<()> {
+        // 计时器和通知可能同时就绪，只处理当时订阅的那次等待。
+        match self.pending_start {
+            Some(Start::Requested(expected)) if expected == at => {
+                return Err(Fault::unavailable("提交答复后厂商没有恢复执行，请核对会话"));
+            }
+            Some(Start::Autonomous(expected)) if expected == at => self.pending_start = None,
+            _ => {}
+        }
+        Ok(())
     }
 
     pub(super) fn complete(&self) -> Option<Result<()>> {
@@ -184,6 +224,37 @@ mod tests {
 
     fn idle(w: &mut Activity) {
         w.notice(&json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[]}));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn r6_repeated_snapshots_and_late_deadlines_cannot_end_a_new_cycle(
+            counts in proptest::collection::vec(0u8..7, 1..17)
+        ) {
+            let mut w = Activity { autonomous_results: true, ..Activity::default() };
+            let active = json!({"sessionUpdate":"state_update","state":"running","background":[]});
+            let queued = json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn",
+                "background":[{"type":"terminal","terminalId":"t"}]});
+            let drained = json!({"sessionUpdate":"state_update","state":"idle","background":[]});
+            w.notice(&active);
+            for repeats in counts {
+                w.notice(&queued);
+                proptest::prop_assert!(w.deadline().is_none());
+                w.notice(&drained);
+                let deadline = w.deadline().expect("等待后台回报");
+                for _ in 0..repeats {
+                    w.notice(&drained);
+                    proptest::prop_assert_eq!(w.deadline(), Some(deadline));
+                    proptest::prop_assert_eq!(w.complete(), None);
+                }
+                w.notice(&active);
+                w.expire(deadline).unwrap();
+                proptest::prop_assert!(w.deadline().is_none());
+                proptest::prop_assert_eq!(w.complete(), None);
+            }
+            idle(&mut w);
+            proptest::prop_assert_eq!(w.complete(), Some(Ok(())));
+        }
     }
 
     #[test]
