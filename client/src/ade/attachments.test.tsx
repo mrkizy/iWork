@@ -179,6 +179,50 @@ it("A-2 O-1：附件选择或发送迟到时不跨页串用，正在发送的内
   expect(screen.getByText("下一条.txt")).toBeVisible();
 });
 
+it("O-1 A-2 T-13：桌面拖入时即等待，切换任务再返回不会把文件带到错误位置", async () => {
+  const { drop, call } = display(sample(1));
+  let resolve!: (files: (typeof file)[]) => void;
+  const incoming = new Promise<(typeof file)[]>((done) => {
+    resolve = done;
+  });
+  fireEvent.input(screen.getByLabelText("说出想法"), { target: { value: "给总入口" } });
+  drop({ incoming });
+  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+  expect(screen.getByText("正在添加")).toBeVisible();
+  click("任务树");
+  click("测试任务1");
+  resolve([file]);
+  await incoming;
+  expect(screen.queryByText(file.name)).toBeNull();
+  expect(screen.queryByText("正在添加")).toBeNull();
+  click("总入口");
+  expect(await screen.findByText(file.name)).toBeVisible();
+  click("发送");
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith("command", "submit_idea", { text: "给总入口", files: [file] }),
+  );
+});
+
+it("I-5 A-2：导入中的附件随原信，不能转到下一封信或漏发", async () => {
+  const b = sample(2);
+  for (let i = 1; i <= 2; i++) b.letters["l" + i] = letter(i, "confirm", { question: "第" + i + "封" });
+  const { drop, call } = display(b);
+  click(/收件箱/);
+  let finish!: (files: (typeof file)[]) => void;
+  const incoming = new Promise<(typeof file)[]>((done) => {
+    finish = done;
+  });
+  drop({ incoming });
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+  expect(call).not.toHaveBeenCalledWith("command", "reply", expect.anything());
+  fireEvent.keyDown(document.body, { key: "ArrowDown" });
+  finish([file]);
+  await incoming;
+  expect(screen.queryByText(file.name)).toBeNull();
+  fireEvent.keyDown(document.body, { key: "ArrowUp" });
+  expect(await screen.findByText(file.name)).toBeVisible();
+});
+
 it("A-2：在设置页拖入文件不覆盖草稿，也不会自动夹带到下一封答复", () => {
   const b = sample();
   b.letters.l1 = letter(1, "confirm", { question: "确认吗？" });

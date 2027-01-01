@@ -316,7 +316,11 @@ export function createAttachments(state: Input) {
   }
   createEffect(() => {
     const d = v.dropped();
-    if (d.files?.length) {
+    const incoming = d.incoming;
+    if (incoming) {
+      void load(() => incoming);
+      v.drop({});
+    } else if (d.files?.length) {
       append(d.files);
       v.drop({});
     }

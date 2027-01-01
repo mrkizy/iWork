@@ -152,7 +152,7 @@ export function App(props: { io: Transport }) {
           if (d.directory) {
             v.projectPage();
             v.drop(d);
-          } else if (d.files) {
+          } else if (d.files || d.incoming) {
             const target = document.querySelector("textarea[data-accept-files]");
             if (
               document.querySelector('[aria-modal="true"]') ||

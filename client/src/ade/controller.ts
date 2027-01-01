@@ -1,6 +1,6 @@
 import { batch, createContext, createMemo, createSignal, useContext } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
-import { json, type Transport } from "../bridge/call";
+import { json, type Drop, type Transport } from "../bridge/call";
 import type { AdeViewPatch } from "../gen/iwork/v1/ade_pb";
 import { createInputs } from "./inputs";
 import {
@@ -8,7 +8,6 @@ import {
   errorText,
   sortedProjects,
   type Board,
-  type FileRef,
   type Message,
   type Page,
   type Table,
@@ -16,7 +15,6 @@ import {
 } from "./model";
 
 type Args = Record<string, unknown>;
-type Drop = { directory?: string; files?: FileRef[] };
 type Cmd = { seq: number; replayed: boolean };
 export type View = ReturnType<typeof createView>;
 export const Context = createContext<View>();

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { transport } from "./call";
+import { transport } from "../src/bridge/call";
 
 const ipc = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -53,6 +53,32 @@ it("FR12 A-2 O-8：连接失败后重试，一次拖入和一次唤起只触达�
   expect(error).toHaveBeenCalledTimes(1);
   expect(removed).toHaveLength(6);
   for (const remove of removed) expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it("A-2：两批桌面文件倒序返回，旧窗口的迟到文件没有接收人", async () => {
+  const drop = vi.fn(),
+    error = vi.fn();
+  const off = await transport.attach(vi.fn(), vi.fn(), drop, error);
+  const emit = (payload: unknown) => callbacks.dropped[0]({ payload });
+  emit({ begin: "a" });
+  emit({ begin: "b" });
+  const [a, b] = drop.mock.calls.map(([d]) => d.incoming);
+  expect(a).toBeInstanceOf(Promise);
+  emit({ batch: "old", files: [{ name: "旧窗口" }] });
+  emit({ batch: "b", files: [{ name: "乙" }] });
+  emit({ batch: "a", files: [{ name: "甲" }] });
+  emit({ batch: "a", files: [{ name: "重复" }] });
+  expect(drop).toHaveBeenCalledTimes(2);
+  await expect(a).resolves.toEqual([{ name: "甲" }]);
+  await expect(b).resolves.toEqual([{ name: "乙" }]);
+  emit({ begin: "c" });
+  emit({ batch: "c", message: "超出上限" });
+  await expect(drop.mock.calls[2][0].incoming).resolves.toEqual([]);
+  expect(error).toHaveBeenCalledExactlyOnceWith("超出上限");
+  emit({ begin: "d" });
+  off();
+  emit({ batch: "d", files: [{ name: "已结束" }] });
+  await expect(drop.mock.calls[3][0].incoming).resolves.toEqual([]);
 });
 
 it("FR12：部分注册失败，晚到的成功监听也清理，不调用挂接命令", async () => {

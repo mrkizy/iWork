@@ -7,6 +7,11 @@ import type { FileRef } from "../ade/model";
 
 type Command = "attach" | "upload" | "ui_intent";
 type Args = Record<string, unknown>;
+export type Drop = { directory?: string; files?: FileRef[]; incoming?: Promise<FileRef[]> };
+type NativeDrop =
+  | { begin: string }
+  | { batch: string; files?: FileRef[]; message?: string }
+  | Pick<Drop, "directory" | "files">;
 function native(command: Command, body: Args | Uint8Array): Promise<unknown> {
   return invoke(command, body);
 }
@@ -27,7 +32,7 @@ export interface Transport {
   attach(
     onFrame: (patch: AdeViewPatch) => void,
     onFocus: () => void,
-    onDrop: (d: { directory?: string; files?: FileRef[] }) => void,
+    onDrop: (d: Drop) => void,
     error: (e: unknown) => void,
   ): Promise<() => void>;
 }
@@ -46,6 +51,22 @@ export const transport: Transport = {
   },
   async attach(onFrame, onFocus, onDrop, error) {
     let active = true;
+    const batches = new Map<string, (files: FileRef[]) => void>();
+    function dropped(payload: NativeDrop) {
+      if (!active) return;
+      if ("begin" in payload) {
+        if (!batches.has(payload.begin))
+          onDrop({ incoming: new Promise<FileRef[]>((resolve) => batches.set(payload.begin, resolve)) });
+      } else if ("batch" in payload) {
+        const finish = batches.get(payload.batch);
+        if (!finish) return;
+        batches.delete(payload.batch);
+        finish(payload.files ?? []);
+        if (payload.message) error(payload.message);
+      } else {
+        onDrop(payload);
+      }
+    }
     const registrations = await Promise.allSettled([
       listen("focus-idea", () => {
         if (active) onFocus();
@@ -53,14 +74,14 @@ export const transport: Transport = {
       listen<string>("native-error", (e) => {
         if (active) error(e.payload);
       }),
-      listen<{ directory?: string; files?: FileRef[] }>("dropped", (e) => {
-        if (active) onDrop(e.payload);
-      }),
+      listen<NativeDrop>("dropped", (e) => dropped(e.payload)),
     ]);
     // Tauri 的移除函数可能异步返回，先同步停用回调，避免重试时收到上一次的桌面事件。
     const detach = () => {
       if (!active) return;
       active = false;
+      for (const finish of batches.values()) finish([]);
+      batches.clear();
       for (const registered of registrations) {
         if (registered.status === "fulfilled") void remove(registered.value);
       }

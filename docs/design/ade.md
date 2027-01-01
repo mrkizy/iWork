@@ -88,6 +88,7 @@ Codex 的异步问题在队列等待期间也可能先于用户进入空闲。�
 - **视口。** 树的布局保留完整尺寸，裁剪连接线和节点。按任务编号复用视口内按钮。记录按序号范围查询，避免深分页逐条跳过。[任务树](../decisions/0015-tree-render.md) · [焦点保持](../decisions/0019-tree-updates.md) · [记录分页](../decisions/0014-timeline.md)
 - **桌面。** 角标、快捷键和系统通知经本机接口。用户实际粘贴附件时，如果 Linux 的 WebKit 没有提供文件对象，客户端才请求剪贴板的图片或本机文件地址。命令和附件导入继续通过原有接口执行。[Linux 集成](../decisions/0013-linux-desktop.md) · [剪贴板](../decisions/0023-linux-clipboard.md)
 - **图片。** 后台复核每个附件的长度和摘要，再向厂商提供本机路径。会话握手确认支持图片时另发合计不超过 4 MiB 的图像副本。界面区分尚未检测和已知不支持，按当前厂商提示。[附件与能力检测](../decisions/0045-attachment-capabilities.md)
+- **拖放。** 在读文件前由原输入框认领本批附件。完成时按批次返回，切换页面或重试连接都不会将其转给其他输入框。[重试清理](../decisions/0047-connection-listeners.md) · [拖入位置](../decisions/0048-drop-destination.md)
 - **环境一致性。** 应用不改写 CLI 配置。原版 ACP 适配器本身会影响终端功能清单。对比时同时观察交互终端、非交互终端、原版适配器和 iWork。功能清单不相等时保留失败记录。[终端对照](../decisions/0020-vendor-parity.md)
 
 ## 发布、回退和进程清理

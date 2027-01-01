@@ -175,22 +175,30 @@ fn open(app: &tauri::AppHandle, focus_input: bool) {
 }
 
 fn dropped(app: tauri::AppHandle, paths: Vec<PathBuf>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     tauri::async_runtime::spawn(async move {
-        let client = app.state::<Desktop>();
-        let result = if paths.len() == 1 && paths[0].is_dir() {
-            Ok(json!({"directory":paths[0]}))
+        let value = if paths.len() == 1 && paths[0].is_dir() {
+            json!({"directory":paths[0]})
         } else {
-            native::import(&client, paths)
-                .await
-                .map(|files| json!({"files":files}))
-        };
-        match result {
-            Ok(value) => {
-                if let Err(e) = app.emit_to(MAIN, "dropped", value) {
-                    tracing::warn!(%e,"drop failed")
+            // 在开始读文件之前让当前输入框认领。切换页面不会改变接收位置。
+            let batch = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
+            if let Err(e) = app.emit_to(MAIN, "dropped", json!({"begin":batch})) {
+                tracing::warn!(%e, "could not start file drop");
+                native::warn(&app, "无法开始添加附件，请重试");
+                return;
+            }
+            let client = app.state::<Desktop>();
+            match native::import(&client, paths).await {
+                Ok(files) => json!({"batch":batch,"files":files}),
+                Err(f) => {
+                    json!({"batch":batch,"message":f["message"].as_str().unwrap_or("附加文件失败")})
                 }
             }
-            Err(f) => native::warn(&app, f["message"].as_str().unwrap_or("附加文件失败")),
+        };
+        if let Err(e) = app.emit_to(MAIN, "dropped", value) {
+            tracing::warn!(%e,"drop failed");
+            native::warn(&app, "无法交付拖入的内容，请重新打开窗口后重试");
         }
     });
 }
