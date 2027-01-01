@@ -91,3 +91,32 @@ it("I-9 词元拼接还原原文，分段与整段着色等价，完整行复用
   expect(read(huge, "js")).toEqual([[huge]]);
   expect(read("return 1;", "js").flat()).toContainEqual({ kind: "keyword", text: "return" });
 });
+
+it("T-13 I-9 已闭合程序之后追加说明时复用整个代码块", () => {
+  const lengths: number[] = [];
+  const parse = markdownStream((s) => {
+    lengths.push(s.length);
+    return parseMarkdown(s);
+  });
+  for (const sample of [
+    "~~~rust\nfn a() {}\n~~~\n\n",
+    "~~~rust\nfn b() {}\n~~~\n",
+    "  ~~~~ts\n~~~\n  ~~~~~ \n\n",
+    "```js\n" + "const value = 2;\n".repeat(4096) + "```\n\n",
+    "导言\n\n~~~sh\necho done\n~~~\n\n第一句\n",
+  ]) {
+    const start = parse(sample);
+    const n = start.find((v) => v.type === "code")!;
+    expect(n).toBeTruthy();
+    const before = lengths.length;
+    let more = "";
+    for (let k = 0; k < 15; k++) {
+      more += "line " + k + "\n";
+      const input = sample + more;
+      const out = parse(input);
+      expect(tree(out)).toEqual(tree(parseMarkdown(input).children));
+      expect(out.find((v) => v.type === "code") === n).toBe(true);
+    }
+    expect(Math.max(...lengths.slice(before))).toBeLessThanOrEqual(more.length + 5);
+  }
+}, 20000);

@@ -18,6 +18,19 @@ function openFence(source: string, offset: number, node: RootContent | undefined
   if (body && node.value === codeBody(source, body)) return { marker, body, node };
 }
 
+// 围栏末行已有换行后，后续字符无法再改变闭合。缩进代码和较短的伪结束符不算。
+function closedFenceEnd(source: string, block: RootContent) {
+  if (block.type !== "code") return;
+  const start = block.position?.start.offset;
+  const end = block.position?.end.offset;
+  if (start === undefined || !end || (source[end] !== "\n" && !source.startsWith("\r\n", end))) return;
+  const line = source.lastIndexOf("\n", end - 1) + 1;
+  if (line <= start) return;
+  const open = /^(?:~{3,}|`{3,})/.exec(source.slice(start))?.[0];
+  const close = /^ {0,3}(~{3,}|`{3,})[ \t]*$/.exec(source.slice(line, end))?.[1];
+  if (open && close?.startsWith(open)) return end + (source[end] === "\n" ? 1 : 2);
+}
+
 // 每个挂载的消息独立持有。只给渲染器返回节点，位置属于解析器本次读入的局部文本。
 export function markdownStream(parse: (source: string) => Root) {
   let previous = "";
@@ -62,7 +75,14 @@ export function markdownStream(parse: (source: string) => Root) {
       }
     }
     // 从真正的顶层块边界切分，保留首行缩进。不能把列表、引用、HTML 或代码里的空行当成边界。
-    for (let i = blocks.length - 1; i > 0; i--) {
+    for (let i = blocks.length; i > 0; i--) {
+      const next = closedFenceEnd(tail, blocks[i - 1]);
+      if (next) {
+        offset += next;
+        keep += i;
+        break;
+      }
+      if (i === blocks.length) continue;
       if (!stable.has(blocks[i - 1].type)) continue;
       const pos = blocks[i].position?.start.offset;
       if (!pos) continue;
