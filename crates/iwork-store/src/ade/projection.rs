@@ -125,8 +125,12 @@ pub(super) fn outbox(tx: &Transaction<'_>, c: &Commit<'_>) -> Db<()> {
                 .iter()
                 .filter(|m| !t.inflight.iter().any(|next| next.id == m.id))
             {
-                if t.unconfirmed.iter().any(|m| m.id == msg.id) {
-                    // 崩溃或连接中断，没有新证据。保留 dispatched / unknown。
+                if t.unconfirmed
+                    .iter()
+                    .chain(&t.pending)
+                    .any(|m| m.id == msg.id)
+                {
+                    // 连接中断时保留投递状态。准备失败退回待发时由下方更新进度。两者都没有消费证据。
                     continue;
                 }
                 tx.execute(

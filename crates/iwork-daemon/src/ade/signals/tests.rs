@@ -6,6 +6,98 @@ use iwork_ipc::{
 };
 use iwork_store::DataDir;
 
+#[test]
+fn i5_r4_unsent_reply_survives_missing_runtime_workspace_or_attachment() {
+    for (problem, cause) in [
+        ("provider", "不可用"),
+        ("workspace", "创建目录"),
+        ("attachment", "制品读写失败"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::from_root(tmp.path().join("data"));
+        let mut w = open(&dir);
+        let reply = Message {
+            id: "rain".into(),
+            role: "system".into(),
+            text: "按雨量排序".into(),
+            files: vec![FileRef {
+                name: "rain.png".into(),
+                mime: "image/png".into(),
+                sha256: "c".repeat(64),
+                size: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        w.change(|e| {
+            e.board.providers.insert(
+                "vendor".into(),
+                Provider {
+                    id: "vendor".into(),
+                    available: problem != "provider",
+                    ..Default::default()
+                },
+            );
+            e.board.projects.insert(
+                "p".into(),
+                Project {
+                    id: "p".into(),
+                    path: dir.root().to_string_lossy().into(),
+                    ..Default::default()
+                },
+            );
+            e.board.tasks.insert(
+                "a".into(),
+                Task {
+                    id: "a".into(),
+                    project: "p".into(),
+                    status: Status::Queued,
+                    session: "old-session".into(),
+                    vendor: "vendor".into(),
+                    pending: vec![reply.clone()],
+                    ..Default::default()
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        if problem == "workspace" {
+            std::fs::create_dir_all(dir.root().join("tasks")).unwrap();
+            std::fs::write(dir.root().join("tasks/a"), "conflict").unwrap();
+        }
+        let db = rusqlite::Connection::open(dir.db_path()).unwrap();
+        let states = || {
+            db.query_row(
+                "SELECT delivery || '/' || consumption FROM ade_outbox WHERE id='rain'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        for times in 1..=3 {
+            w.launch("a").unwrap();
+            assert!(w.runs.is_empty(), "{problem}");
+            let t = &w.board.tasks["a"];
+            assert_eq!(t.failures, times);
+            assert!(t.error.contains(cause), "{problem}: {}", t.error);
+            assert_eq!(t.pending, std::slice::from_ref(&reply), "{problem}");
+            assert!(t.inflight.is_empty() && t.unconfirmed.is_empty());
+            assert_eq!(states(), "queued/unknown");
+        }
+        assert_eq!(w.board.tasks["a"].status, Status::Failed);
+        drop(w);
+        let mut w = open(&dir);
+        w.change(|e| e.retry("a")).unwrap();
+        w.change(|e| e.start("a").map(drop)).unwrap();
+        let task = &w.board.tasks["a"];
+        assert_eq!(task.inflight[0], reply);
+        assert_eq!(turn_input(task).matches("按雨量排序").count(), 1);
+        assert_eq!(states(), "dispatched/unknown");
+        w.change(|e| e.acknowledge_input("a")).unwrap();
+        assert_eq!(states(), "accepted_by_runtime/evidenced_consumed");
+    }
+}
+
 fn open(dir: &DataDir) -> Writer {
     let db = TaskStore::open(dir, now(), "vendor").unwrap();
     let head = db.head().unwrap();

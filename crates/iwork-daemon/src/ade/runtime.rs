@@ -191,7 +191,7 @@ impl Writer {
             });
             match workspace {
                 Err(f) => {
-                    e.run_error(task, f.message)?;
+                    e.preparation_error(task, f.message)?;
                     Ok(Value::Null)
                 }
                 Ok(space) => {
@@ -241,7 +241,10 @@ impl Writer {
                 .chain(&t.inflight)
                 .flat_map(|m| m.files.iter().cloned()),
         ) {
-            return self.finish(task, Err(e));
+            return self.change(|edit| {
+                edit.close_form(task)?;
+                edit.preparation_error(task, e.message)
+            });
         }
         self.spawn(task, attempt.into(), req);
         Ok(())

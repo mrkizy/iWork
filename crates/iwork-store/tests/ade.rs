@@ -191,6 +191,81 @@ fn i5_failed_write_is_atomic_and_duplicate_returns_same_receipt_after_reboot() {
 }
 
 #[test]
+fn i5_r4_returning_undispatched_input_never_marks_it_consumed_even_after_a_write_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut store = TaskStore::open(&dir, 1, "test").unwrap();
+    let start = store.load().unwrap();
+    let mut sending = start.clone();
+    sending.tasks.insert(
+        "a".into(),
+        Task {
+            id: "a".into(),
+            session: "previous".into(),
+            attempt: "attempt".into(),
+            status: Status::Active,
+            inflight: vec![Message {
+                id: "m".into(),
+                role: "system".into(),
+                text: "同意".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    let answer = json!({});
+    let commit = |key, before: &Board, after: &Board, store: &mut TaskStore| {
+        store.commit(Commit {
+            key,
+            at: 3,
+            actor: "system",
+            previous: before,
+            current: after,
+            answer: &answer,
+            records: &[],
+        })
+    };
+    commit("preparing", &start, &sending, &mut store).unwrap();
+    let db = Connection::open(dir.db_path()).unwrap();
+    let state = || {
+        db.query_row(
+            "SELECT delivery || '/' || consumption FROM ade_outbox WHERE id='m'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(state(), "dispatched/unknown");
+    let mut deferred = sending.clone();
+    let t = deferred.tasks.get_mut("a").unwrap();
+    t.pending.append(&mut t.inflight);
+    t.attempt.clear();
+    t.failures = 1;
+    let head = store.head().unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER abort_return BEFORE UPDATE ON ade_outbox
+        WHEN NEW.delivery='queued' BEGIN SELECT RAISE(ABORT,'injected'); END;",
+    )
+    .unwrap();
+    assert!(commit("attachment-failed", &sending, &deferred, &mut store).is_err());
+    drop(store);
+    let mut store = TaskStore::open(&dir, 4, "test").unwrap();
+    assert_eq!(store.load().unwrap(), sending);
+    assert_eq!(store.head().unwrap(), head);
+    assert_eq!(state(), "dispatched/unknown");
+    db.execute_batch("DROP TRIGGER abort_return").unwrap();
+    commit("attachment-failed", &sending, &deferred, &mut store).unwrap();
+    assert_eq!(state(), "queued/unknown");
+    assert_eq!(store.load().unwrap(), deferred);
+    assert!(
+        commit("attachment-failed", &sending, &deferred, &mut store)
+            .unwrap()
+            .replayed
+    );
+    assert_eq!(state(), "queued/unknown");
+}
+
+#[test]
 fn a2_file_limit_is_inclusive_and_corruption_is_reported() {
     let root = tempfile::tempdir().unwrap();
     let files = Files(root.path().into());

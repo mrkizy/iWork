@@ -446,6 +446,49 @@ fn i5_retry_does_not_execute_the_same_reply_as_another_new_input() {
     assert!(e.reply(&key, answer("yes")).is_err());
 }
 
+proptest::proptest! {
+    #[test]
+    fn i5_r4_preparation_failure_keeps_unsent_order_across_recovery(
+        first in 1usize..12,
+        later in 0usize..8,
+        uncertain in 0usize..4,
+        interrupted in proptest::bool::ANY,
+    ) {
+        let mut b = board();
+        let mut e = Edit::new(&mut b, 4, next);
+        let id = active(&mut e);
+        let messages: Vec<_> = (0..first + later + uncertain)
+            .map(|i| e.message("user", format!("消息 {i}"), vec![]))
+            .collect();
+        let (old, unsent) = messages.split_at(uncertain);
+        let task = e.change(&id).unwrap();
+        task.session = "existing".into();
+        task.unconfirmed = old.to_vec();
+        task.inflight = unsent[..first].to_vec();
+        task.pending = unsent[first..].to_vec();
+        e.preparation_error(&id, "未完成本机准备".into()).unwrap();
+        let task = e.task(&id).unwrap();
+        proptest::prop_assert!(task.inflight.is_empty());
+        proptest::prop_assert_eq!(task.pending.as_slice(), unsent);
+        proptest::prop_assert_eq!(task.unconfirmed.as_slice(), old);
+        if interrupted {
+            e.recover().unwrap();
+            let key = e.board.letters.values()
+                .find(|l| l.kind == Kind::Resume).unwrap().id.clone();
+            e.reply(&key, answer("continue")).unwrap();
+        }
+        e.start(&id).unwrap();
+        let task = e.task(&id).unwrap();
+        proptest::prop_assert!(task.pending.is_empty());
+        proptest::prop_assert!(task.inflight.starts_with(unsent));
+        proptest::prop_assert_eq!(task.unconfirmed.as_slice(), old);
+        for m in &messages {
+            let received = task.inflight.iter().filter(|p| p.id == m.id).count();
+            proptest::prop_assert_eq!(received, usize::from(unsent.contains(m)));
+        }
+    }
+}
+
 #[test]
 fn i3_i5_restart_distinguishes_received_inputs_from_delivery_without_evidence() {
     for observed in [false, true] {

@@ -207,6 +207,15 @@ impl Edit<'_> {
         }
     }
 
+    /// 仅用于本轮输入尚未交给运行时的本地准备失败。旧会话编号不能证明本轮可能已送达。
+    pub fn preparation_error(&mut self, id: &str, message: String) -> Result<()> {
+        let t = self.change(id)?;
+        // 不重新生成答复。先前送达不明的输入另留在 unconfirmed。
+        t.inflight.append(&mut t.pending);
+        t.pending = std::mem::take(&mut t.inflight);
+        self.run_error(id, message)
+    }
+
     pub fn run_error(&mut self, id: &str, message: String) -> Result<()> {
         self.record(id, self.message("error", &message, vec![]));
         let now = self.now;
