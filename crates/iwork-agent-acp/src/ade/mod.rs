@@ -52,6 +52,7 @@ impl AgentPort for Adapters {
                 biased;
                 r=&mut run=>r,
                 _=channel.cancelled()=>{
+                    wire.updates.cancelling.store(true, Ordering::Release);
                     process.record().await;
                     if wire.cx.send_notification(CancelSessionNotification::new(id.clone())).is_err(){
                         tracing::warn!("adapter closed before cancellation");
@@ -251,14 +252,19 @@ async fn prompt(wire: &Wire, id: &SessionId, request: SessionRequest) -> Result<
         )))
     }
     wire.updates.begin(id.0.as_ref());
-    let turn = PromptRequest::new(id.clone(), content);
-    wire.cx
-        .send_request(turn)
-        .block_task()
-        .await
-        .map_err(protocol("session/prompt"))?;
-    // v2 的回执只确认消息已受理，执行结果另由 state_update 发布。
-    wire.updates.drain().await
+    loop {
+        let turn = PromptRequest::new(id.clone(), content);
+        wire.cx
+            .send_request(turn)
+            .block_task()
+            .await
+            .map_err(protocol("session/prompt"))?;
+        // v2 的回执只确认消息已受理，执行结果另由 state_update 发布。
+        let Some(notice) = wire.updates.drain().await? else {
+            return Ok(());
+        };
+        content = vec![ContentBlock::Text(TextContent::new(notice))];
+    }
 }
 
 #[cfg(test)]

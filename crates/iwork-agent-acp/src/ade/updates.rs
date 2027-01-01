@@ -11,6 +11,7 @@ use tokio::sync::watch;
 pub struct Updates {
     pub live: AtomicBool,
     pub ready: AtomicBool,
+    pub cancelling: AtomicBool,
     root: OnceLock<String>,
     work: watch::Sender<Activity>,
     pub problem: watch::Sender<Option<Fault>>,
@@ -45,16 +46,30 @@ impl Updates {
         self.work.send_modify(Activity::flushed);
     }
 
-    pub async fn drain(&self) -> Result<()> {
+    pub async fn drain(&self) -> Result<Option<String>> {
         let mut rx = self.work.subscribe();
         loop {
-            let deadline = {
+            let (result, deadline) = {
                 let current = rx.borrow_and_update();
-                if let Some(result) = current.complete() {
-                    return result;
-                }
-                current.deadline()
+                (current.complete(), current.deadline())
             };
+            if let Some(result) = result {
+                result?;
+                let mut prompt = None;
+                let mut finished = false;
+                self.work.send_if_modified(|current| {
+                    // 取得写锁前仍可能出现新的后台活动。
+                    finished = current.complete() == Some(Ok(()));
+                    if finished && !self.cancelling.load(Ordering::Acquire) {
+                        prompt = current.take_followup();
+                    }
+                    prompt.is_some()
+                });
+                if finished {
+                    return Ok(prompt);
+                }
+                continue;
+            }
             let change = rx.changed();
             match deadline {
                 Some(at) => tokio::time::timeout_at(at, change)
@@ -364,6 +379,51 @@ mod lifecycle_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn i5_r6_decline_respects_background_and_cancellation() {
+        for cancel in [false, true] {
+            let updates = Updates::default();
+            updates.begin("s");
+            updates.request(&json!({"id":42,"method":"elicitation/create","params":{
+                "message":"代号","_meta":{"codex":{"delivery":"async"}}
+            }}));
+            let state = |background: Value| {
+                json!({"sessionId":"s","update":{
+                "sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":background}})
+            };
+            updates
+                .notice(
+                    "session/update",
+                    &state(json!([{"type":"terminal","terminalId":"x"}])),
+                    &Observer,
+                )
+                .await
+                .unwrap();
+            assert!(updates.response(r#"{"id":42,"result":{"action":"decline"}}"#));
+            updates.flushed();
+            assert!(
+                timeout(Duration::from_millis(10), updates.drain())
+                    .await
+                    .is_err()
+            );
+            updates.cancelling.store(cancel, Ordering::Release);
+            updates
+                .notice("session/update", &state(json!([])), &Observer)
+                .await
+                .unwrap();
+            let next = timeout(Duration::from_secs(1), updates.drain())
+                .await
+                .unwrap()
+                .unwrap();
+            if cancel {
+                assert!(next.is_none());
+            } else {
+                assert!(next.unwrap().contains("代号"));
+                assert!(updates.work.borrow().complete().is_none());
+            }
+        }
     }
 
     #[tokio::test]

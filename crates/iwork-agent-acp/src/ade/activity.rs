@@ -11,7 +11,9 @@ pub(super) struct Activity {
     terminal: Option<Result<()>>,
     background: bool,
     extensions: BTreeSet<String>,
-    forms: BTreeMap<String, bool>,
+    forms: BTreeMap<String, Option<String>>,
+    // 空闲时的异步拒答只回到适配器。等所有问题和后台工作都结束，再向本会话交代结果。
+    declined: Vec<String>,
     flushing: bool,
     // 前台已空闲时接受异步问题，适配器会自行启动续接回合。
     pending_start: Option<Instant>,
@@ -51,7 +53,8 @@ impl Activity {
     pub(super) fn question(&mut self, id: &Value, params: &Value) {
         self.forms.insert(
             id.to_string(),
-            params["_meta"]["codex"]["delivery"] == "async",
+            (params["_meta"]["codex"]["delivery"] == "async")
+                .then(|| params["message"].as_str().unwrap_or_default().to_owned()),
         );
     }
 
@@ -64,10 +67,40 @@ impl Activity {
             return false;
         };
         self.flushing = true;
-        if asynchronous && self.idle && message["result"]["action"] == "accept" {
-            self.pending_start = Some(Instant::now() + Duration::from_secs(90));
+        if let Some(question) = asynchronous
+            && self.idle
+        {
+            match message["result"]["action"].as_str() {
+                Some("accept") => self.expect_turn(),
+                Some("decline") => self.declined.push(question),
+                _ => {}
+            }
         }
         true
+    }
+
+    fn expect_turn(&mut self) {
+        self.pending_start = Some(Instant::now() + Duration::from_secs(90));
+    }
+
+    pub(super) fn take_followup(&mut self) -> Option<String> {
+        if self.declined.is_empty() || self.complete() != Some(Ok(())) {
+            return None;
+        }
+        let replies: Vec<_> = self
+            .declined
+            .drain(..)
+            .map(
+                |question| serde_json::json!({"question":question,"response":{"action":"decline"}}),
+            )
+            .collect();
+        self.idle = false;
+        self.terminal = None;
+        self.expect_turn();
+        Some(format!(
+            "[iWork 系统消息]\n用户选择了「不回答」。以下是原问题及答复。\n{}",
+            Value::Array(replies)
+        ))
     }
 
     pub(super) fn flushed(&mut self) {
@@ -160,6 +193,64 @@ mod tests {
         assert!(w.complete().is_none(), "写入连接前不得提前关闭会话");
         w.flushed();
         assert_eq!(w.complete(), Some(Ok(())));
+    }
+
+    #[test]
+    fn i5_r6_idle_declines_resume_once_with_original_questions_after_flush() {
+        let mut w = Activity::default();
+        idle(&mut w);
+        for (number, title) in [(1, "山坡招牌"), (2, "雨棚代号")] {
+            w.question(
+                &json!(number),
+                &json!({"message":title,"_meta":{"codex":{"delivery":"async"}}}),
+            );
+        }
+        for number in [1, 2] {
+            assert!(w.answering(&json!({"id":number,"result":{"action":"decline"}})));
+            assert!(w.take_followup().is_none());
+            w.flushed();
+            if number == 1 {
+                assert!(w.take_followup().is_none());
+            }
+        }
+        let notice = w.take_followup().expect("空闲时拒答须送回原会话");
+        assert!(notice.starts_with("[iWork 系统消息]"));
+        assert!(notice.contains("山坡招牌") && notice.contains("雨棚代号"));
+        assert_eq!(notice.matches(r#""action":"decline""#).count(), 2);
+        assert!(w.complete().is_none());
+        assert!(w.deadline().is_some());
+        assert!(w.take_followup().is_none());
+        w.notice(&json!({"sessionUpdate":"state_update","state":"running"}));
+        idle(&mut w);
+        assert_eq!(w.complete(), Some(Ok(())));
+        assert!(w.take_followup().is_none());
+    }
+
+    #[test]
+    fn r6_never_reprompt_for_a_sync_or_running_reply_or_a_failed_turn() {
+        for (asynchronous, running, outcome) in [
+            (false, false, "end_turn"),
+            (true, true, "end_turn"),
+            (true, false, "cancelled"),
+        ] {
+            let mut w = Activity::default();
+            if !running {
+                w.notice(
+                    &json!({"sessionUpdate":"state_update","state":"idle","stopReason":outcome}),
+                );
+            }
+            let delivery = if asynchronous { "async" } else { "sync" };
+            w.question(
+                &json!("q"),
+                &json!({"_meta":{"codex":{"delivery":delivery}}}),
+            );
+            assert!(w.answering(&json!({"id":"q","result":{"action":"decline"}})));
+            w.flushed();
+            if running {
+                idle(&mut w);
+            }
+            assert!(w.take_followup().is_none());
+        }
     }
 
     #[test]
