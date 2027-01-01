@@ -182,6 +182,32 @@ fn parse_marker(text: &str) -> Result<ProjectId, String> {
 pub struct FsProjectDirectories;
 
 impl ProjectDirectories for FsProjectDirectories {
+    fn detected_files(&self, root: &Path) -> Result<Vec<&'static str>, ProjectFilesError> {
+        use iwork_rootfs::{EntryKind, inspect};
+
+        let meta = std::fs::symlink_metadata(root).map_err(|e| io(root, &e))?;
+        if meta.is_symlink() {
+            return Err(ProjectFilesError::SymlinkRefused { path: root.into() });
+        }
+        if !meta.is_dir() {
+            return Err(ProjectFilesError::Io {
+                path: root.into(),
+                message: "项目根目录不可用".into(),
+            });
+        }
+        let entry = |name: &str| inspect(root, Path::new(name)).map_err(|e| rooted(root, e));
+        let mut names = Vec::new();
+        for name in ["AGENTS.md", "REVIEW.md"] {
+            if matches!(entry(name)?, EntryKind::File { .. }) {
+                names.push(name);
+            }
+        }
+        if entry(MARKER_DIR)? == EntryKind::Dir {
+            names.push(".iwork/");
+        }
+        Ok(names)
+    }
+
     async fn create_project_dir(
         &self,
         parent: &Path,

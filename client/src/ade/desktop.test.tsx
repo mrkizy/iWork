@@ -4,6 +4,33 @@ import { sample, letter, display, click, task } from "./test-kit";
 import { forest, layout, visible } from "./layout";
 import { blank } from "./model";
 
+it("A-1 FR19：仅查询已登记的项目编号，换目录后迟到的识别结果不能覆盖新路径", async () => {
+  const b = sample();
+  const { call, change } = display(b);
+  let first!: (names: string[]) => void;
+  call.mockImplementationOnce(() => new Promise<string[]>((done) => (first = done)));
+  click("项目");
+  await waitFor(() => expect(call).toHaveBeenCalledWith("query", "project_files", { id: "p" }));
+  call.mockResolvedValueOnce(["AGENTS.md", "REVIEW.md", ".iwork/"]);
+  change("projects", "p", { ...b.projects.p, path: "/tmp/moved" });
+  const label = "已识别 AGENTS.md、REVIEW.md、.iwork/";
+  await screen.findByText(label);
+  first(["REVIEW.md"]);
+  await Promise.resolve();
+  expect(screen.getByText(label)).toBeInTheDocument();
+  change("projects", "p", { ...b.projects.p, missing: true });
+  expect(screen.queryByText(label)).not.toBeInTheDocument();
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it("FR19：识别失败只在相应项目卡片诊断，不阻止移除", async () => {
+  const { call } = display();
+  call.mockRejectedValueOnce({ message: "无法检查根目录" });
+  click("项目");
+  await screen.findByText(/无法检查根目录/);
+  expect(screen.getByRole("button", { name: "移除" })).toBeEnabled();
+});
+
 it("O-1 O-5 O-8：打开即收想法，同一入口在处理时再送一条，快捷键回到输入框", async () => {
   const b = blank(),
     { call, focus, change } = display(b);

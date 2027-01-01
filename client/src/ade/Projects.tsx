@@ -13,6 +13,42 @@ const addModes = [
   ["clone_project", "从地址克隆"],
 ] as const;
 
+function ProjectFiles(p: { project: Project }) {
+  const v = useView();
+  const [names, setNames] = createSignal<string[]>([]);
+  const [problem, report] = createSignal("");
+  createEffect(
+    on(
+      [() => p.project.path, () => p.project.missing, v.ready, v.generation],
+      () => {
+        setNames([]);
+        report("");
+        if (p.project.missing || !v.ready()) return;
+        let active = true;
+        onCleanup(() => (active = false));
+        void v.query<string[]>("project_files", { id: p.project.id }).then(
+          (files) => {
+            if (active) setNames(files);
+          },
+          (e) => {
+            if (active) report(errorText(e));
+          },
+        );
+      },
+    ),
+  );
+  return (
+    <>
+      <Show when={names().length}>
+        <p class="sub">已识别 {names().join("、")}</p>
+      </Show>
+      <Show when={problem()}>
+        <Notice bad>{problem()}</Notice>
+      </Show>
+    </>
+  );
+}
+
 export function Projects() {
   const v = useView();
   const [adding, open] = createSignal(false);
@@ -82,6 +118,7 @@ export function Projects() {
                     />
                   </div>
                   <p class="path">{p.path}</p>
+                  <ProjectFiles project={p} />
                   <Show when={p.missing}>
                     <Notice bad>找不到路径。请重新定位到带原项目标记的目录。</Notice>
                   </Show>

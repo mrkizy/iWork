@@ -15,6 +15,25 @@ pub fn adding(op: &str) -> bool {
     )
 }
 
+/// 不能按客户端给出的文件名或路径扫描目录。
+pub fn detected_files(
+    board: &Board,
+    id: &str,
+    dirs: &impl ProjectDirectories,
+) -> Result<Vec<&'static str>> {
+    let p = board
+        .projects
+        .get(id)
+        .filter(|p| !p.removed)
+        .ok_or_else(|| Fault::missing("项目不存在"))?;
+    let root = Path::new(&p.path);
+    if p.missing || !root.is_absolute() {
+        return Err(Fault::unavailable("请先重新定位项目目录"));
+    }
+    dirs.detected_files(root)
+        .map_err(|e| Fault::unavailable(format!("无法识别项目文件，{e}")))
+}
+
 pub struct ProjectService<'a, V, D, M> {
     pub vcs: &'a V,
     pub dirs: &'a D,

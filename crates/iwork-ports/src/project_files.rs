@@ -27,8 +27,11 @@ pub trait ProjectMarkerStore: Send + Sync {
     ) -> impl Future<Output = Result<(), ProjectFilesError>> + Send;
 }
 
-/// 新建项目时准备目录（需求 FR19）。
+/// 新建项目时准备目录，按需识别已有项目文件（需求 FR19）。
 pub trait ProjectDirectories: Send + Sync {
+    /// 只查根目录下约定文件的类型，返回名称而非正文。调用端在查询线程池中执行。
+    fn detected_files(&self, root: &Path) -> Result<Vec<&'static str>, ProjectFilesError>;
+
     /// 在 `parent` 下准备名为 `name` 的空目录并返回它的路径：父目录不存在就建；目标不存在就建，
     /// 已存在且为空就用它；已存在且非空（或是文件）返回 [`ProjectFilesError::TargetNotEmpty`]，不动它。
     /// `name` 必须是单独一级目录名（不含路径分隔符，不是 `.`、`..`），否则返回

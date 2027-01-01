@@ -122,7 +122,7 @@ export function display(b: Board = sample()) {
   const call = vi.fn(
     async (_action: string, op: string, _args?: Record<string, unknown>): Promise<unknown> => {
       if (op === "history") return { items: [], more: false };
-      if (op === "search") return [];
+      if (op === "search" || op === "project_files") return [];
       return { seq: 5, replayed: false };
     },
   );

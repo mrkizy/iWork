@@ -196,6 +196,11 @@ impl Address {
                 &json!({"prompt":DEFAULT_PROMPT,"projects":self.root.join("projects")}),
             )?,
             "count_cancel" => serde_json::to_vec(&count_to_cancel(&b, id))?,
+            "project_files" => serde_json::to_vec(&project::detected_files(
+                &b,
+                id,
+                &iwork_host::project_files::FsProjectDirectories,
+            )?)?,
             "history" => {
                 if !b.tasks.contains_key(id) && !b.archives.contains_key(id) {
                     return Err(Fault::missing("记录不存在"));

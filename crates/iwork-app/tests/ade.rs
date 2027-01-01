@@ -67,6 +67,52 @@ fn board() -> Board {
     }
     b
 }
+
+#[test]
+fn a1_fr19_inspects_registered_roots_only_and_reports_io_errors() {
+    use iwork_app::ade::project::detected_files;
+    use iwork_ports::project_files::{ProjectDirectories, ProjectFilesError};
+    use std::path::PathBuf;
+
+    struct Directories(PathBuf);
+    impl ProjectDirectories for Directories {
+        fn detected_files(
+            &self,
+            root: &Path,
+        ) -> std::result::Result<Vec<&'static str>, ProjectFilesError> {
+            if root == self.0.join("inaccessible") {
+                return Err(ProjectFilesError::Io {
+                    path: root.into(),
+                    message: "访问被拒".into(),
+                });
+            }
+            assert_eq!(root, self.0);
+            Ok(vec!["REVIEW.md"])
+        }
+        async fn create_project_dir(
+            &self,
+            _: &Path,
+            _: &str,
+        ) -> std::result::Result<PathBuf, ProjectFilesError> {
+            unreachable!("只读查询不应创建目录")
+        }
+    }
+    let mut b = board();
+    let dirs = Directories(std::env::temp_dir().join("test-project"));
+    let inspect = |b: &Board, id: &str| detected_files(b, id, &dirs);
+    assert_eq!(inspect(&b, "/tmp").unwrap_err().code, Code::NotFound);
+    assert_eq!(inspect(&b, "A").unwrap_err().code, Code::Unavailable);
+    b.projects.get_mut("A").unwrap().path = dirs.0.to_string_lossy().into_owned();
+    assert_eq!(inspect(&b, "A").unwrap(), ["REVIEW.md"]);
+    b.projects.get_mut("A").unwrap().path =
+        dirs.0.join("inaccessible").to_string_lossy().into_owned();
+    let err = inspect(&b, "A").unwrap_err();
+    assert!(err.message.contains("访问被拒"));
+    b.projects.get_mut("A").unwrap().missing = true;
+    assert_eq!(inspect(&b, "A").unwrap_err().code, Code::Unavailable);
+    b.projects.get_mut("A").unwrap().removed = true;
+    assert_eq!(inspect(&b, "A").unwrap_err().code, Code::NotFound);
+}
 fn idea(a: &mut Application<NoIo>) -> Id {
     let q = a
         .user(

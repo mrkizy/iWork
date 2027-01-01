@@ -17,6 +17,49 @@ fn tmp() -> tempfile::TempDir {
         .expect("temp dir")
 }
 
+#[test]
+fn fr19_identifies_only_the_three_expected_root_entries_by_type() {
+    let dir = tmp();
+    let root = dir.path();
+    let files = || FsProjectDirectories.detected_files(root).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/AGENTS.md"), b"nested").unwrap();
+    std::fs::write(root.join("README.md"), b"unrelated").unwrap();
+    assert!(files().is_empty());
+    std::fs::write(root.join("REVIEW.md"), [0xff, 0]).unwrap();
+    assert_eq!(files(), ["REVIEW.md"]);
+    std::fs::write(root.join("AGENTS.md"), b"untouched").unwrap();
+    std::fs::create_dir(root.join(".iwork")).unwrap();
+    assert_eq!(files(), ["AGENTS.md", "REVIEW.md", ".iwork/"]);
+    assert_eq!(std::fs::read(root.join("AGENTS.md")).unwrap(), b"untouched");
+    assert_eq!(std::fs::read(root.join("REVIEW.md")).unwrap(), [0xff, 0]);
+    std::fs::remove_file(root.join("REVIEW.md")).unwrap();
+    std::fs::create_dir(root.join("REVIEW.md")).unwrap();
+    assert_eq!(files(), ["AGENTS.md", ".iwork/"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn fr19_does_not_follow_links_or_inspect_unavailable_roots() {
+    let dir = tmp();
+    let other = tmp();
+    let root = dir.path();
+    std::fs::write(other.path().join("note"), b"not in this project").unwrap();
+    std::os::unix::fs::symlink(other.path().join("note"), root.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(other.path(), root.join(".iwork")).unwrap();
+    assert!(
+        FsProjectDirectories
+            .detected_files(root)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        FsProjectDirectories
+            .detected_files(&root.join("absent"))
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn marker_round_trips_and_is_never_overwritten() {
     let dir = tmp();
