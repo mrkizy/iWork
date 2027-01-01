@@ -74,3 +74,17 @@
   text-decoration: underline;
   cursor: pointer;
 }
+.iw-code-keyword {
+  color: var(--acc);
+  font-weight: 600;
+}
+.iw-code-string {
+  color: var(--okTx);
+}
+.iw-code-number {
+  color: var(--warnTx);
+}
+.iw-code-comment {
+  color: var(--tx2);
+  font-style: italic;
+}

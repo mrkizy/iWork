@@ -2,12 +2,14 @@
 // 解析成语法树（mdast）后用组件逐个节点渲染，不经 HTML 字符串、不用 innerHTML；原始 HTML 当文字显示；
 // 链接不设 href（不会被点、拖、中键导航），点击只交给调用方发 OpenExternal，且只放行 http / https；
 // 远程图片不加载，显示成链接文字。
-import type { Nodes, Parents, RootContent } from "mdast";
+import type { Code, Nodes, Parents, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createMemo, For, Index, Match, Show, Switch, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { markdownStream } from "./markdownStream";
+import { codeLines } from "./codeLines";
 import "./Markdown.css";
 
 export function parseMarkdown(text: string) {
@@ -39,8 +41,48 @@ export function Markdown(props: { text: string; onOpenLink: OpenLink; class?: st
 }
 
 function Parsed(props: { text: string; open: OpenLink }) {
-  const tree = createMemo(() => parseMarkdown(props.text));
-  return <Children node={tree()} open={props.open} />;
+  const read = markdownStream(parseMarkdown);
+  const blocks = createMemo(() => read(props.text));
+  return (
+    <Index each={blocks()}>
+      {(block) => {
+        const code = () => {
+          const n = block();
+          return n.type === "code" ? n : undefined;
+        };
+        return (
+          <Show
+            when={code()}
+            fallback={
+              <Show when={block()} keyed>
+                {(node) => <Node node={node} open={props.open} />}
+              </Show>
+            }
+          >
+            {(node) => <CodeBlock node={node()} />}
+          </Show>
+        );
+      }}
+    </Index>
+  );
+}
+
+function CodeBlock(props: { node: Code }) {
+  const highlight = codeLines();
+  const lines = createMemo(() => highlight(props.node.value, props.node.lang));
+  return (
+    <pre>
+      <code>
+        <For each={lines()}>
+          {(parts) => (
+            <For each={parts}>
+              {(p) => (typeof p === "string" ? p : <span class={"iw-code-" + p.kind}>{p.text}</span>)}
+            </For>
+          )}
+        </For>
+      </code>
+    </pre>
+  );
 }
 
 function Children(props: { node: Parents; open: OpenLink }) {
@@ -108,11 +150,7 @@ function Node(props: { node: Nodes; open: OpenLink }): JSX.Element {
     case "inlineCode":
       return <code>{n.value}</code>;
     case "code":
-      return (
-        <pre>
-          <code>{n.value}</code>
-        </pre>
-      );
+      return <CodeBlock node={n} />;
     case "blockquote":
       return (
         <blockquote>
