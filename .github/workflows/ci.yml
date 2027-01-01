@@ -145,6 +145,8 @@ jobs:
         run: |
           cd client && pnpm install --frozen-lockfile
           pnpm gen
+      - name: 原厂适配器和依赖的分发范围
+        run: node --test runtime/layout.test.mjs
       - name: Linux 发布目录、Debian 包及安装后文件验证
         if: runner.os == 'Linux'
         run: |

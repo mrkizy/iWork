@@ -45,7 +45,7 @@ flowchart LR
 
 ## 厂商连接
 
-运行时版本在 `runtime/package-lock.json` 与 `runtime/.node-version` 固定。打包将原版适配器、Node 和许可文件置于应用目录。厂商 CLI 由用户安装和登录。厂商可用性检测只读取公开的版本和登录状态。空会话读取厂商可选模型与强度，不为探测发送用户提示词。
+运行时版本在 `runtime/package-lock.json` 与 `runtime/.node-version` 固定。打包将原版适配器、Node 和许可文件置于应用目录。[打包验证](../decisions/0064-adapter-distribution.md)会在临时目录内运行两个适配器的版本命令。厂商 CLI 由用户安装和登录。厂商可用性检测只读取公开的版本和登录状态。空会话读取厂商可选模型与强度，不为探测发送用户提示词。
 
 两家共享 ACP v2 的连接、请求派发与进程树管理。新建和续接后先设完全权限，再确认厂商返回的配置。模型和强度有选择才发。系统说明以 append 追加，目标和原话作为首条消息。协作工具走 ACP 内的 `iwork` 服务。消息回执只表示受理，结束还需要等待主会话的 idle、所有后台工作完成、所有原生表单得到处理。参见[原生问题](../decisions/0005-elicitation.md)和[回合边界](../decisions/0012-acp-turns.md)。
 
