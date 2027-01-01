@@ -1039,3 +1039,30 @@ fn t7_i9_large_log_reaches_review_and_history_but_not_the_attachment_list() {
         }
     }
 }
+
+#[test]
+fn t8_declining_after_three_failures_resets_only_on_a_valid_answer() {
+    let mut b = board();
+    let mut e = Edit::new(&mut b, 2, next);
+    let id = active(&mut e);
+    e.change(&id).unwrap().write_code = true;
+    for n in 0..3 {
+        if n > 0 {
+            e.start(&id).unwrap();
+        }
+        deliver(&mut e, &id);
+        e.failed_check(&id, "exit 41").unwrap();
+    }
+    let confirm = e.board.letters.values().next().unwrap();
+    assert_eq!(confirm.source, "check");
+    let key = confirm.id.clone();
+    assert!(e.reply(&key, answer("invalid")).is_err());
+    assert_eq!(e.task(&id).unwrap().check_failures, 3);
+
+    let effects = e.reply(&key, answer("no")).unwrap();
+    assert_eq!(effects.cancel, std::slice::from_ref(&id));
+    assert_eq!(e.task(&id).unwrap().status, Status::Cancelling);
+    assert_eq!(e.task(&id).unwrap().check_failures, 0);
+    assert!(e.reply(&key, answer("yes")).is_err());
+    assert_eq!(e.task(&id).unwrap().status, Status::Cancelling);
+}

@@ -277,15 +277,15 @@ impl Edit<'_> {
                 _ => self.finish_delivery(id, "returned")?,
             }
         }
+        if letter.source == "check" {
+            self.change(id)?.check_failures = 0;
+        }
         if answer.action == "abandon" || answer.action == "no" && letter.source != "agent" {
             effects.cancel = self.cancel(id)?;
             return Ok(effects);
         }
         if let Some(bad) = letter.source.strip_prefix("prerequisite:") {
             self.change(id)?.prerequisites.retain(|d| d != bad);
-        }
-        if letter.source == "check" {
-            self.change(id)?.check_failures = 0
         }
         let choice = answer
             .selected
