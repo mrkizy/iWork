@@ -60,7 +60,7 @@ python3 client/tests/packaged/upgrade.py rollback "$FIXTURE" "$RUN"
 
 ## 窗口可见性和帧时
 
-使用 `IWORK_BENCH_FIXTURE` 指定一个尚不存在的临时目录，运行 `cargo bench -p iwork-bench --bench ade` 产生 500 节点、10 万条历史的压力库。确认基准正常退出后，给这个单独生成的目录添加 `.synthetic-fixture` 空文件，像上面测试升级一样启动新宿主。打开任务树后，采集页面的刷新间隔、单次动作和动作后到下一次动画帧的时长。
+使用 `IWORK_BENCH_FIXTURE` 指定一个尚不存在的临时目录，运行 `cargo bench -p iwork-bench --bench ade` 产生 500 节点、10 万条历史的压力库。样本默认使用 Codex。专门验证 Claude Code 的主机在生成时指定 `IWORK_BENCH_VENDOR=claude`，每台主机使用独立样本。基准会检查全部节点已经阻塞并核对厂商。确认基准正常退出后，给这个单独生成的目录添加 `.synthetic-fixture` 空文件，像上面测试升级一样启动新宿主。打开任务树后，采集页面的刷新间隔、单次动作和动作后到下一次动画帧的时长。
 
 ```bash
 python3 client/tests/packaged/run.py "$RUN" measure '{"test":"zoom","count":300}'

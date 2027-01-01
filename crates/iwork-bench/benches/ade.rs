@@ -21,7 +21,7 @@ fn new_id() -> String {
     format!("work-{:05}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-fn workload(dir: &Path, store: &mut TaskStore) -> Board {
+fn workload(dir: &Path, store: &mut TaskStore, vendor: &str) -> Board {
     let previous = store.load().unwrap();
     let mut b = previous.clone();
     let project = Project {
@@ -49,7 +49,7 @@ fn workload(dir: &Path, store: &mut TaskStore) -> Board {
                 root: ROOT.into(),
                 parent,
                 depth,
-                vendor: "codex".into(),
+                vendor: vendor.into(),
                 created: 1,
                 title: format!("核实报告第 {i} 节"),
                 goal: "核实来源，列出需要修订的数据和对应页码".into(),
@@ -205,8 +205,21 @@ fn main() {
         .map_or_else(|| temp.path().join("data"), Into::into);
     std::fs::create_dir(&root).expect("基准只接受全新目录");
     let dir = DataDir::from_root(root.clone());
-    let mut store = TaskStore::open(&dir, 0, "codex").unwrap();
-    let board = workload(&root, &mut store);
+    let vendor = std::env::var("IWORK_BENCH_VENDOR").unwrap_or_else(|_| "codex".into());
+    assert!(
+        matches!(vendor.as_str(), "codex" | "claude"),
+        "未知的基准厂商"
+    );
+    let mut store = TaskStore::open(&dir, 0, &vendor).unwrap();
+    let board = workload(&root, &mut store, &vendor);
+    assert_eq!(board.settings.vendor, vendor);
+    assert_eq!(board.tasks.len(), SIZE);
+    assert!(
+        board
+            .tasks
+            .values()
+            .all(|t| t.vendor == vendor && t.status == Status::Blocked)
+    );
     let total = setting("IWORK_BENCH_MESSAGES", 100_000);
     let rounds = setting("IWORK_BENCH_ROUNDS", 100);
     history(&mut store, &board, total);
@@ -215,7 +228,7 @@ fn main() {
     }
     drop(store);
     let start = Instant::now();
-    let reopened = TaskStore::open(&dir, 3, "codex").unwrap();
+    let reopened = TaskStore::open(&dir, 3, &vendor).unwrap();
     let actual = reopened.load().unwrap();
     let page = reopened.history(ROOT, 0, PAGE).unwrap();
     let elapsed = micros(start);
