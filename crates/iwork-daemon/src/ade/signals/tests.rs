@@ -297,6 +297,52 @@ fn t13_untagged_text_never_joins_across_tools() {
 }
 
 #[test]
+fn r7_o5_composer_tracks_each_ideas_actual_model_and_retains_it_after_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    let run = w.runs.remove("a").unwrap();
+    w.runs.insert(ORCHESTRATOR.into(), run);
+    w.change(|e| {
+        e.board.reception.current = "first".into();
+        for id in ["first", "next"] {
+            e.board.ideas.insert(
+                id.into(),
+                Idea {
+                    id: id.into(),
+                    vendor: "vendor".into(),
+                    model: "choice".into(),
+                    vendor_selected: true,
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+    w.signal(
+        ORCHESTRATOR,
+        "one",
+        Signal::Started {
+            session: "s".into(),
+            model: "reported".into(),
+            models: vec![],
+            efforts: vec![],
+            images: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(w.board.ideas["first"].actual_model, "reported");
+    w.signal(ORCHESTRATOR, "one", Signal::Model("effective".into()))
+        .unwrap();
+    drop(w);
+    let w = open(&dir);
+    assert_eq!(w.board.ideas["first"].actual_model, "effective");
+    assert_eq!(w.board.ideas["first"].model, "choice");
+    assert!(w.board.ideas["next"].actual_model.is_empty());
+}
+
+#[test]
 fn r6_o5_generated_child_text_stays_out_of_the_home_reply() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = DataDir::from_root(tmp.path().join("data"));

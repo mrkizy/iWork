@@ -128,6 +128,9 @@ export type Placement = {
 };
 export type Idea = {
   id: Id;
+  vendor?: Id;
+  model?: string;
+  actual_model?: string;
   original: Message;
   reply: string;
   candidates: Placement[];
@@ -224,6 +227,8 @@ export const kinds: Record<Kind, string> = {
   form: "厂商提问",
 };
 export const ended = (t: Task) => ["completed", "cancelled", "failed"].includes(t.status);
+export const vendorLocked = (t: Task) =>
+  !["queued", "blocked"].includes(t.status) || !!t.session || t.started != null || t.failures > 0;
 // 原生问卷保留活动回合，答复提交与厂商重新占用名额是两个时刻。
 export function visibleStatus(t: Task, letters: Table<Letter>): Status {
   if (t.status !== "active" || !t.form) return t.status;

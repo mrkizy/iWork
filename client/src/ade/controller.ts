@@ -33,6 +33,8 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const [project, selectProject] = createSignal("");
   const [activeArchive, setArchive] = createSignal("");
   const [quickInput, requestInput] = createSignal(0);
+  // 客户端内保留总入口的选择。业务默认值由后台解释。
+  const [ideaChoice, chooseIdea] = createSignal({ vendor: "", model: "" });
   const [dropped, drop] = createSignal<Drop>({});
   const [cloneStatus, setCloneStatus] = createSignal("");
   // 未封存的正文属于各自的会话，不能因用户离开页面而截断。
@@ -200,6 +202,8 @@ export function createView(io: Transport, notify: (s: string) => void) {
     pending,
     providerName,
     providerFor,
+    ideaChoice,
+    chooseIdea,
     generation,
     ready,
     diagnostic,

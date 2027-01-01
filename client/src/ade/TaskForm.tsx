@@ -3,7 +3,7 @@ import { ConfirmDialog } from "../ui/Dialog";
 import { Switch } from "../ui/Switch";
 import { Field, ModelFields, Notice, ProjectSelect, ProviderSelect } from "./Common";
 import { useView } from "./controller";
-import { errorText, type Task } from "./model";
+import { errorText, vendorLocked, type Task } from "./model";
 
 export type TaskSeed = { parent?: Task; basedOn?: Task };
 
@@ -200,12 +200,7 @@ export function TaskModel(p: { task: Task; close: () => void }) {
         <Field name="厂商" hint="任务开始后绑定厂商。模型与思考强度在下个回合生效。">
           <ProviderSelect
             value={vendor()}
-            disabled={
-              !["queued", "blocked"].includes(p.task.status) ||
-              !!p.task.session ||
-              p.task.started != null ||
-              p.task.failures > 0
-            }
+            disabled={vendorLocked(p.task)}
             onChange={(s) => {
               setVendor(s);
               setModel("");

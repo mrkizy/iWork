@@ -96,6 +96,34 @@ fn attachments(
     Ok(())
 }
 
+fn begin_dispatch(board: &mut Board) {
+    let r = &mut board.reception;
+    r.current = r.queue.remove(0);
+    let vendor = board
+        .ideas
+        .get(&r.current)
+        .map(|idea| &idea.vendor)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&board.settings.vendor);
+    if &r.vendor != vendor {
+        r.vendor.clone_from(vendor);
+        r.session.clear();
+    }
+}
+
+fn dispatch_request(root: &Path, board: &Board, idea: &Idea) -> SessionRequest {
+    SessionRequest {
+        cwd: root.join("orchestrator"),
+        vendor: board.reception.vendor.clone(),
+        session: board.reception.session.clone(),
+        model: idea.model.clone(),
+        prompt: tools::DISPATCH_PROMPT.into(),
+        input: orchestrator_input(board, idea),
+        tools: tools::catalog(true),
+        ..Default::default()
+    }
+}
+
 impl Writer {
     pub(super) fn detect(&mut self) {
         if self.detecting {
@@ -175,12 +203,7 @@ impl Writer {
 
     pub(super) fn dispatch(&mut self) -> Result<()> {
         self.change(|e| {
-            let r = &mut e.board.reception;
-            r.current = r.queue.remove(0);
-            if r.vendor != e.board.settings.vendor {
-                r.vendor.clone_from(&e.board.settings.vendor);
-                r.session.clear();
-            }
+            begin_dispatch(e.board);
             Ok(())
         })?;
         let r = &self.board.reception;
@@ -191,15 +214,7 @@ impl Writer {
             });
         };
         self.home_message = (!idea.reply.is_empty()).then(String::new);
-        let mut req = SessionRequest {
-            cwd: self.addr.root.join("orchestrator"),
-            vendor: r.vendor.clone(),
-            session: r.session.clone(),
-            prompt: tools::DISPATCH_PROMPT.into(),
-            input: orchestrator_input(&self.board, idea),
-            tools: tools::catalog(true),
-            ..Default::default()
-        };
+        let mut req = dispatch_request(&self.addr.root, &self.board, idea);
         if let Err(e) = ensure_provider(&self.board, &req.vendor).and_then(|_| {
             attachments(
                 &mut req,
@@ -347,5 +362,43 @@ impl Writer {
             tracing::warn!("elicitation channel closed")
         }
         Ok(())
+    }
+}
+
+#[test]
+fn r7_o5_composer_requests_use_queued_selections_and_only_resume_the_same_vendor() {
+    let mut board = Board::default();
+    board.settings.vendor = "after".into();
+    board.reception.vendor = "before".into();
+    board.reception.session = "s".into();
+    let old: Idea = serde_json::from_value(json!({
+        "id":"old","original":{"id":"m","text":"原话","role":"user","files":[],"at":0},
+        "reply":"","candidates":[],"receipt":null,"task":"","dispatched":false,"done":false,"error":""
+    })).unwrap();
+    let mut first = old.clone();
+    first.id = "first".into();
+    first.vendor = "before".into();
+    first.model = "pinned-model".into();
+    first.vendor_selected = true;
+    let mut second = old.clone();
+    second.id = "second".into();
+    second.vendor = "other".into();
+    for idea in [first, second, old] {
+        board.reception.queue.push(idea.id.clone());
+        board.ideas.insert(idea.id.clone(), idea);
+    }
+    for expected in [
+        ("before", "s", "pinned-model"),
+        ("other", "", ""),
+        ("after", "", ""),
+    ] {
+        begin_dispatch(&mut board);
+        let idea = &board.ideas[&board.reception.current];
+        let req = dispatch_request(Path::new("data"), &board, idea);
+        assert_eq!((&*req.vendor, &*req.session, &*req.model), expected);
+        assert!(req.input.ends_with("原话"));
+        assert!(!req.input.contains("pinned-model"));
+        assert!(req.effort.is_empty());
+        board.reception.session = "new".into();
     }
 }

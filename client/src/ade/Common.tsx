@@ -14,6 +14,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "../ui/Markdown";
 import { useView } from "./controller";
+import { ComposerRuntime, useComposerRuntime } from "./ComposerRuntime";
 import {
   formatSize,
   roleNames,
@@ -309,10 +310,14 @@ export function Composer(p: {
   placeholder: string;
   onSend: (text: string, files: FileRef[]) => Promise<boolean>;
   home?: boolean;
+  task?: Task;
   disabled?: boolean;
 }) {
   const v = useView();
   const a = createAttachments();
+  const runtime = useComposerRuntime(() => p.task);
+  const [saving, setSaving] = createSignal(false);
+  const problem = () => p.home && v.projects().some((proj) => !proj.missing) && runtime.issue();
   const [text, type] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   let input!: HTMLTextAreaElement;
@@ -322,7 +327,13 @@ export function Composer(p: {
     input.style.height = Math.min(input.scrollHeight, 200) + "px";
   }
   const allowed = createMemo(
-    () => !p.disabled && !busy() && !a.pending() && (!!text().trim() || (!p.home && a.files().length > 0)),
+    () =>
+      !p.disabled &&
+      !busy() &&
+      !saving() &&
+      !problem() &&
+      !a.pending() &&
+      (!!text().trim() || (!p.home && a.files().length > 0)),
   );
   async function send() {
     if (!allowed()) return;
@@ -374,18 +385,21 @@ export function Composer(p: {
           <Icon name="paperclip" />
           {a.pending() ? "正在添加" : "添加附件"}
         </Button>
-        <Show when={p.home}>
-          <button class="iw-pill iw-pill--model" onClick={() => v.navigate("settings")} title="更改默认厂商">
-            <span class="iw-pill__text">{v.providerName(v.board.settings.vendor)}</span>
-            <Icon name="chevronDown" size={13} />
-          </button>
-        </Show>
+        <ComposerRuntime runtime={runtime} disabled={!!p.disabled || busy() || saving()} saving={setSaving} />
         <span class="space" />
         <span class="sub key-note">⇧ Enter 换行</span>
         <button class="iw-send" aria-label="发送" disabled={!allowed()} onClick={send}>
           <Icon name="arrowUp" size={19} />
         </button>
       </div>
+      <Show when={problem()}>
+        <div class="runtime-issue" role="status">
+          <span>{problem()}</span>
+          <Button variant="link" onClick={() => v.act("detect", {}, "已开始重新检测")}>
+            重新检测
+          </Button>
+        </div>
+      </Show>
     </div>
   );
 }

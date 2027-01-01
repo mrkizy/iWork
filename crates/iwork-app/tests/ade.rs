@@ -149,6 +149,151 @@ fn o1_o5_reception_does_not_block_or_invent_a_project() {
     assert!(a.edit.board.tasks.is_empty());
 }
 #[test]
+fn o1_o4_o5_composer_choice_survives_the_queue_and_both_placement_paths() {
+    for ask in [false, true] {
+        let mut b = board();
+        b.providers.insert(
+            "other".into(),
+            Provider {
+                id: "other".into(),
+                available: true,
+                models: vec!["selected".into(), "new".into()],
+                ..Default::default()
+            },
+        );
+        for project in b.projects.values_mut() {
+            project.vendor = "v".into();
+            project.model = "unrelated".into();
+            project.effort = "unrelated".into();
+        }
+        let mut e = Edit::new(&mut b, 10, new_id);
+        let mut a = Application {
+            edit: &mut e,
+            spaces: &NoIo,
+        };
+        let original = " 甲\n乙 ";
+        let response = a
+            .user(
+                "submit_idea",
+                json!({
+                    "text":original, "vendor":"other", "model":"selected"
+                }),
+                vec![FileRef {
+                    name: "notes".into(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let id = response["message_id"].as_str().unwrap();
+        let later = idea(&mut a);
+        assert_eq!(a.edit.board.settings.vendor, "v");
+        assert_eq!(a.edit.board.reception.queue, [id, &later]);
+        let saved = serde_json::to_value(&a.edit.board.ideas).unwrap();
+        assert_eq!(saved[id]["vendor"], "other");
+        assert_eq!(saved[id]["model"], "selected");
+        assert_eq!(saved[&later]["vendor"], "v");
+        assert!(saved[&later]["model"].is_null());
+        a.edit.board.ideas = serde_json::from_value(saved).unwrap();
+        a.edit.board.reception.current = id.into();
+        let mut arg = candidate("A");
+        arg["vendor"] = json!("v");
+        let created = if ask {
+            a.tool(
+                ORCHESTRATOR,
+                "iwork_ask_placement",
+                json!({
+                    "message_id":id,"candidates":[arg,candidate("B")]
+                }),
+                vec![],
+            )
+            .unwrap();
+            assert!(
+                a.edit.board.ideas[id]
+                    .candidates
+                    .iter()
+                    .all(|p| p.vendor == "other")
+            );
+            a.user("select_placement", json!({"id":id,"index":0}), vec![])
+                .unwrap()
+        } else {
+            arg["message_id"] = json!(id);
+            a.tool(ORCHESTRATOR, "iwork_create_task", arg, vec![])
+                .unwrap()
+        };
+        let task = created["task"].as_str().unwrap();
+        let t = a.edit.task(task).unwrap();
+        assert_eq!(
+            (&*t.vendor, &*t.model, &*t.effort),
+            ("other", "selected", "")
+        );
+        assert_eq!(t.original, original);
+        assert_eq!(t.files[0].name, "notes");
+        a.user("set_model", json!({"id":task,"model":"new"}), vec![])
+            .unwrap();
+        let moved = a
+            .user("reassign", json!({"id":id,"project":"B"}), vec![])
+            .unwrap();
+        assert_eq!(
+            a.edit.task(moved["task"].as_str().unwrap()).unwrap().model,
+            "new"
+        );
+    }
+}
+
+#[test]
+fn v1_r7_composer_rejects_stale_choices_and_preserves_defaults() {
+    let mut b = board();
+    b.providers.get_mut("v").unwrap().models = vec!["m1".into()];
+    b.providers.insert(
+        "p".into(),
+        Provider {
+            id: "p".into(),
+            available: true,
+            models: vec!["m2".into()],
+            ..Default::default()
+        },
+    );
+    let p = b.projects.get_mut("A").unwrap();
+    p.vendor = "p".into();
+    p.model = "m2".into();
+    let mut e = Edit::new(&mut b, 10, new_id);
+    let mut a = Application {
+        edit: &mut e,
+        spaces: &NoIo,
+    };
+    for invalid in [
+        json!({"text":"a","vendor":"missing"}),
+        json!({"text":"b","vendor":"v","model":"m2"}),
+    ] {
+        assert!(a.user("submit_idea", invalid, vec![]).is_err());
+    }
+    assert!(a.edit.board.reception.queue.is_empty() && a.edit.board.ideas.is_empty());
+    let defaults = idea(&mut a);
+    let mut arg = candidate("A");
+    arg["message_id"] = json!(defaults);
+    let created = a
+        .tool(ORCHESTRATOR, "iwork_create_task", arg, vec![])
+        .unwrap();
+    let task = created["task"].as_str().unwrap();
+    let selected = a
+        .user("submit_idea", json!({"text":"追加","model":"m1"}), vec![])
+        .unwrap();
+    let id = selected["message_id"].as_str().unwrap();
+    a.edit.board.reception.current = id.into();
+    a.tool(
+        ORCHESTRATOR,
+        "iwork_append_to_task",
+        json!({
+            "task":task,"message_id":id,"reason":"原任务补充"
+        }),
+        vec![],
+    )
+    .unwrap();
+    let t = a.edit.task(task).unwrap();
+    assert_eq!((&*t.vendor, &*t.model), ("p", "m2"));
+}
+
+#[test]
 fn o2_o3_o6_o7_receipt_restores_original_limits_index_and_relinks() {
     let mut b = board();
     let mut e = Edit::new(&mut b, 7, new_id);

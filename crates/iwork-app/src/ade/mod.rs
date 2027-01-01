@@ -105,7 +105,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
         let id = optional(&arg, "id").to_owned();
         match op {
             "settings" => self.edit.settings(serde_json::from_value(arg)?)?,
-            "submit_idea" => return self.idea(required(&arg, "text")?, files),
+            "submit_idea" => return self.idea(&arg, files),
             "select_placement" => {
                 return self.select_placement(
                     &id,

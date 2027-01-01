@@ -22,7 +22,6 @@ export function Home() {
   const ideas = createMemo(() =>
     Object.values(v.board.ideas).sort((a, b) => a.original.at - b.original.at || a.id.localeCompare(b.id)),
   );
-  const vendor = () => v.board.providers[v.board.settings.vendor];
   const empty = () => ideas().length === 0;
   let list!: HTMLDivElement;
   followBottom(
@@ -33,7 +32,10 @@ export function Home() {
       Object.values(v.timeline(v.board.reception.current)).at(-1)?.text,
     ],
   );
-  const send = (text: string, files: unknown[]) => v.act("submit_idea", { text, files });
+  const send = (text: string, files: unknown[]) => {
+    const { vendor, model } = v.ideaChoice();
+    return v.act("submit_idea", { text, files, ...(vendor && { vendor }), ...(model && { model }) });
+  };
   return (
     <div class="page home">
       <Title title="总入口">
@@ -67,19 +69,7 @@ export function Home() {
             <div class="queue-note">还有 {v.board.reception.queue.length} 条想法在排队</div>
           </Show>
           <Composer home placeholder="描述想法，或询问哪些任务在等你…" onSend={send} disabled={!v.ready()} />
-          <Show
-            when={!v.projects().length}
-            fallback={
-              <Show when={vendor() && !vendor().available}>
-                <div class="home-hint">
-                  {vendor().reason}
-                  <Button variant="link" onClick={() => v.navigate("settings")}>
-                    更改默认厂商
-                  </Button>
-                </div>
-              </Show>
-            }
-          >
+          <Show when={!v.projects().length}>
             <div class="home-hint">
               <Button variant="link" onClick={() => v.projectPage()}>
                 <Icon name="plus" />
@@ -121,6 +111,11 @@ function IdeaCard(p: { idea: Idea }) {
       <div class="row idea-meta">
         <strong>iWork</strong>
         <time>{time(p.idea.original.at)}</time>
+        <Show when={p.idea.vendor && p.idea.actual_model}>
+          <span class="sub clipped">
+            {v.providerName(p.idea.vendor!)} · {p.idea.actual_model}
+          </span>
+        </Show>
       </div>
       <Show when={!p.idea.done && !reply()}>
         <div class="working">

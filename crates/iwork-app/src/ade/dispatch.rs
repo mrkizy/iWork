@@ -121,21 +121,50 @@ fn placement(t: &Task, reason: String, existing: bool) -> Placement {
     }
 }
 
+/// 首次分派和预览候选遵循同一选择。改归属时沿用原任务现值。
+fn idea_draft(idea: &Idea, arg: Value) -> Result<Draft> {
+    let mut draft: Draft = serde_json::from_value(arg)?;
+    if idea.vendor_selected && idea.task.is_empty() {
+        if !draft.vendor.is_empty() && draft.vendor != idea.vendor {
+            draft.effort.clear();
+            draft.model.clear();
+        }
+        draft.vendor.clone_from(&idea.vendor);
+        if !idea.model.is_empty() {
+            draft.model.clone_from(&idea.model);
+        }
+    }
+    Ok(draft)
+}
+
 impl<W: Workspaces> Application<'_, '_, W> {
-    pub(super) fn idea(&mut self, text: &str, files: Vec<FileRef>) -> Result<Value> {
-        let original = self.edit.message("user", text, files);
+    pub(super) fn idea(&mut self, arg: &Value, files: Vec<FileRef>) -> Result<Value> {
+        let original = self.edit.message("user", required(arg, "text")?, files);
         let id = original.id.clone();
+        let vendor = optional(arg, "vendor");
+        let model = optional(arg, "model");
+        let b = &mut self.edit.board;
         let mut idea = Idea {
             id: id.clone(),
             original,
+            vendor: if vendor.is_empty() {
+                b.settings.vendor.clone()
+            } else {
+                vendor.into()
+            },
+            vendor_selected: !vendor.is_empty() || !model.is_empty(),
+            model: model.into(),
             ..Default::default()
         };
-        let b = &mut self.edit.board;
         if projects(b).is_empty() {
             idea.reply = "还没有可用项目。请先添加项目，再告诉我想做什么。".into();
             idea.done = true;
         } else {
-            ensure_provider(b, &b.settings.vendor)?;
+            ensure_provider(b, &idea.vendor)?;
+            let info = &b.providers[&idea.vendor];
+            if !model.is_empty() && !info.models.contains(&idea.model) {
+                return Err(Fault::unavailable("该模型已不在厂商列表中，请重新选择"));
+            }
             b.reception.queue.push(id.clone());
         }
         b.ideas.insert(id.clone(), idea);
@@ -161,7 +190,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
             take(&mut arg, "location");
             take(&mut arg, "message_id");
             required(&arg, "project")?;
-            let draft = serde_json::from_value(arg)?;
+            let draft = idea_draft(idea, arg)?;
             let ids = self.add_tasks(
                 parent.as_str().unwrap_or_default(),
                 ORCHESTRATOR,
@@ -276,7 +305,7 @@ impl<W: Workspaces> Application<'_, '_, W> {
                     let parent = take(&mut v, "parent");
                     let reason = required(c, "reason")?.to_owned();
                     let project = required(c, "project")?;
-                    let draft: Draft = serde_json::from_value(v)?;
+                    let draft = idea_draft(&idea, v)?;
                     let mut p =
                         if let Some(existing) = existing.as_str().filter(|id| !id.is_empty()) {
                             let t = self.edit.task(existing)?;

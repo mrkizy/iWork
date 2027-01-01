@@ -14,7 +14,7 @@
 .composer textarea::placeholder{color:var(--tx3)}
 .composer .files{margin:0 4px 9px}
 .composer-tools {display:flex;align-items:center;gap:8px;margin-top:6px;}
-.iw-pill--model, .iw-send { appearance:none; border:0; }
+.iw-send { appearance:none; border:0; }
 .iw-pill {
   white-space: nowrap;
   flex: none;
@@ -28,16 +28,31 @@
   border-radius: var(--r-pill);
 }
 .iw-pill:hover {background:var(--sideOn)}
-.iw-pill--model {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 240px;
+.runtime-options {display:flex;align-items:center;gap:6px;min-width:0}
+.runtime-option {position:relative;min-width:0;display:flex;max-width:203px;color:var(--tx2)}
+.runtime-option:first-child {max-width:160px}
+.runtime-option select {
+  appearance:none;
+  field-sizing:content;
+  min-width:0;
+  max-width:100%;
+  height:30px;
+  padding:0 27px 0 11px;
+  text-overflow:ellipsis;
+  font-size:var(--fs-sm2);
+  border:1px solid transparent;
+  border-radius:var(--r-pill);
   background:var(--surf2);
+  color:var(--tx2);
 }
-.iw-pill__text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.runtime-option svg {pointer-events:none;position:absolute;right:9px;top:50%;transform:translateY(-50%)}
+.runtime-option select:hover:not(:disabled) {background:var(--sideOn);color:var(--tx)}
+.runtime-option select:disabled {cursor:default}
+.runtime-option:has(select:disabled) {color:var(--tx3)}
+.runtime-option:first-child select:disabled:only-child {padding-right:11px}
+.runtime-issue {display:flex;align-items:center;gap:8px;font-size:var(--fs-sm2);color:var(--tx2);padding:7px 5px 0;overflow-wrap:anywhere}
+.runtime-issue button {flex:none}
+.detail-compose .key-note {display:none}
 .iw-send {
   flex: none;
   width: 34px;

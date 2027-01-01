@@ -258,6 +258,9 @@ impl Writer {
                 self.change(|e| {
                     if task == ORCHESTRATOR {
                         e.board.reception.session = session;
+                        if let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current) {
+                            idea.actual_model.clone_from(&model);
+                        }
                     } else {
                         let t = e.change(task)?;
                         t.session = session;
@@ -290,7 +293,22 @@ impl Writer {
                 }
             }
             Signal::Model(model) => {
-                if self
+                if task == ORCHESTRATOR {
+                    let id = &self.board.reception.current;
+                    if self
+                        .board
+                        .ideas
+                        .get(id)
+                        .is_some_and(|i| i.actual_model != model)
+                    {
+                        self.change(|e| {
+                            if let Some(idea) = e.board.ideas.get_mut(&e.board.reception.current) {
+                                idea.actual_model = model;
+                            }
+                            Ok(())
+                        })?;
+                    }
+                } else if self
                     .board
                     .tasks
                     .get(task)

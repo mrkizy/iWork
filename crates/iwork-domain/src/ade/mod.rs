@@ -125,6 +125,16 @@ pub struct Placement {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Idea {
     pub id: Id,
+    /// 入队时的分派厂商。旧记录留空，在出队时读取全局默认。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor: Id,
+    /// 用户指定时才覆盖新任务原有的继承规则。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vendor_selected: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub actual_model: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub interrupted_form: Id,
     pub original: Message,
