@@ -171,3 +171,15 @@ it("I-9 T-13 验收信和交付历史可独立保存检查日志，不混在截�
   click("交付");
   await save(2);
 });
+
+it("I-9 T-13：验证方法保留 Python 下标、实参、缩进和 HTML 字面量", () => {
+  const b = sample(1);
+  const verify = "assert [ns['boxes'](n) for n in [1, 2]]\n  print('<input>')";
+  b.letters.l1 = letter(1, "review", { verify, conclusion: "**重要**" });
+  const { view } = display(b);
+  click(/收件箱/);
+  const method = screen.getByRole("heading", { name: "验证方法" }).nextElementSibling!;
+  expect(method.textContent).toBe(verify);
+  expect(method.childElementCount).toBe(0);
+  expect(view.container.querySelector(".evidence strong")?.textContent).toBe("重要");
+});

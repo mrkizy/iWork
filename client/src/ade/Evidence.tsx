@@ -108,7 +108,7 @@ export function Evidence(p: { body: LetterBody; files?: FileRef[] }) {
       <pre>{p.body.checks}</pre>
       <Show when={p.body.check_log}>{(file) => <Files items={[file()]} />}</Show>
       <h3>验证方法</h3>
-      <Rich text={p.body.verify} />
+      <pre>{p.body.verify}</pre>
       <h3>遗留问题</h3>
       <Rich text={p.body.remaining} />
       <Files items={p.files} preview />
