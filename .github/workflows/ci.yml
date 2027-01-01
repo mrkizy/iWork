@@ -61,8 +61,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: remote-heavy 自测
-        if: runner.os == 'macOS'
-        run: /bin/bash scripts/remote-heavy.sh --selftest
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/iwork-selftest.XXXXXXXX")
+          TMPDIR="$scratch" /bin/bash scripts/remote-heavy.sh --selftest
+          rmdir "$scratch"
 
       - name: cargo clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings

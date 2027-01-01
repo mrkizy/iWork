@@ -604,6 +604,18 @@ cmd_list() {
 # 整个自测在 env -i 下重新启动，临时目录里只会出现自测自己造的值（canary），不会有调用者的环境。
 # ---------------------------------------------------------------------------
 
+selftest_cleanup() {
+  local pid
+  # GNU xargs 对空输入仍执行一次命令。空作业表不应调用 kill 或中断后续清理。
+  for pid in $(jobs -p); do
+    if ! kill "$pid" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+      echo "remote-heavy selftest：无法停止后台作业 $pid" >&2
+    fi
+  done
+  chmod -R u+rwx "$tmp"
+  rm -rf "$tmp"
+}
+
 selftest() {
   local self
   self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -615,7 +627,7 @@ selftest() {
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/remote-heavy-selftest.XXXXXX")"
   # 自测里起的后台运行（锁、超时用例）在出错退出时也要收掉。
   # chmod -R：用例中途失败时可能留下 chmod 000 的目录，rm -rf 删不掉
-  trap 'jobs -p | xargs kill 2>/dev/null; chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+  trap selftest_cleanup EXIT
   export HOME="$tmp/localhome" GIT_CONFIG_NOSYSTEM=1
   local home="$tmp/home" root="$tmp/home/work/iwork-remote" out="$tmp/out"
   mkdir -p "$HOME" "$home" "$out" "$tmp/fakedf"
