@@ -1,0 +1,203 @@
+[
+  {
+    "mode": "capability",
+    "when": "2027-01-01T13:06:54.108Z",
+    "full": true,
+    "tools": [
+      "get"
+    ],
+    "forms": [],
+    "states": [
+      [
+        "running",
+        4650,
+        null,
+        null
+      ],
+      [
+        "idle",
+        12183,
+        "end_turn",
+        null
+      ]
+    ],
+    "requests": [],
+    "messages": 25,
+    "last": "session/prompt",
+    "version": "2.2.3-preview.25",
+    "mcp": [
+      "stdio",
+      "http"
+    ],
+    "unavailable": false,
+    "end": 1798808826296,
+    "gotToolResult": true,
+    "gotUserAnswer": false,
+    "sawVisual": false,
+    "hasAsync": true,
+    "hasSkill": true,
+    "hasTui": false,
+    "textLength": 100
+  },
+  {
+    "mode": "async",
+    "when": "2027-01-01T13:07:08.383Z",
+    "full": true,
+    "tools": [],
+    "forms": [],
+    "states": [
+      [
+        "running",
+        3197,
+        null,
+        null
+      ],
+      [
+        "idle",
+        7425,
+        "end_turn",
+        null
+      ]
+    ],
+    "requests": [],
+    "messages": 12,
+    "last": "session/prompt",
+    "version": "2.2.3-preview.25",
+    "mcp": [
+      "stdio",
+      "http"
+    ],
+    "unavailable": false,
+    "end": 1798808835838,
+    "gotToolResult": false,
+    "gotUserAnswer": false,
+    "sawVisual": false,
+    "hasAsync": false,
+    "hasSkill": false,
+    "hasTui": false,
+    "textLength": 48
+  },
+  {
+    "mode": "async",
+    "when": "2027-01-01T13:07:41.314Z",
+    "full": true,
+    "tools": [],
+    "forms": [],
+    "states": [
+      [
+        "running",
+        4323,
+        null,
+        null
+      ],
+      [
+        "idle",
+        7883,
+        "end_turn",
+        null
+      ]
+    ],
+    "requests": [],
+    "messages": 8,
+    "events": {
+      "state_update": 2,
+      "session_info_update": 3,
+      "user_message_chunk": 1,
+      "agent_message_chunk": 8,
+      "usage_update": 2
+    },
+    "last": "session/prompt",
+    "version": "2.2.3-preview.25",
+    "mcp": [
+      "stdio",
+      "http"
+    ],
+    "unavailable": false,
+    "end": 1798808869203,
+    "gotToolResult": false,
+    "gotUserAnswer": false,
+    "sawVisual": false,
+    "hasAsync": false,
+    "hasSkill": false,
+    "hasTui": false,
+    "textLength": 31,
+    "hasQuestion": false,
+    "sentQuestion": false,
+    "emittedAsyncText": false
+  },
+  {
+    "mode": "async",
+    "when": "2027-01-01T13:07:51.276Z",
+    "full": true,
+    "tools": [
+      "get"
+    ],
+    "forms": [
+      {
+        "fields": 1,
+        "async": true,
+        "at": 7801
+      }
+    ],
+    "states": [
+      [
+        "running",
+        5285,
+        null,
+        0
+      ],
+      [
+        "idle",
+        9154,
+        "end_turn",
+        0
+      ],
+      [
+        "running",
+        10345,
+        null,
+        0
+      ],
+      [
+        "idle",
+        16220,
+        "end_turn",
+        0
+      ]
+    ],
+    "requests": [
+      "elicitation/create"
+    ],
+    "messages": 19,
+    "events": {
+      "config_option_update": 1,
+      "state_update": 4,
+      "session_info_update": 5,
+      "user_message_chunk": 1,
+      "agent_message_chunk": 19,
+      "token_usage": 5,
+      "usage_update": 5,
+      "cursor_update": 2,
+      "tool_call_update": 2
+    },
+    "last": "session/prompt",
+    "version": "2.18.0",
+    "mcp": [
+      "stdio",
+      "http",
+      "acp"
+    ],
+    "unavailable": false,
+    "end": 1798808887497,
+    "gotToolResult": true,
+    "gotUserAnswer": true,
+    "sawVisual": false,
+    "hasAsync": false,
+    "hasSkill": false,
+    "hasTui": false,
+    "textLength": 84,
+    "hasQuestion": true,
+    "sentQuestion": true,
+    "emittedAsyncText": false
+  }
+]
