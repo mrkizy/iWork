@@ -44,7 +44,15 @@ fn prefer_software() -> bool {
 #[cfg(target_os = "linux")]
 pub(super) fn bootstrap() -> std::io::Result<()> {
     use iwork_client_core::desktop_env;
+    use std::io::Write;
     use std::os::unix::process::CommandExt;
+    if desktop_env::configured_here() {
+        // Linux 将 /proc/self/exe 的末段当作进程名。还原包中的真实名称。
+        return std::fs::File::options()
+            .write(true)
+            .open("/proc/self/comm")?
+            .write_all(env!("CARGO_BIN_NAME").as_bytes());
+    }
     if !desktop_env::can_configure() || !prefer_software() {
         return Ok(());
     }
@@ -81,6 +89,40 @@ pub(super) fn configure(window: &tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn t1_self_exec_keeps_the_binary_name_and_user_environment() {
+        use iwork_client_core::desktop_env;
+        use std::os::unix::process::CommandExt;
+        use std::process::Command;
+        const CASE: &str = "IWORK_TEST_CLIENT_BOOTSTRAP";
+        if std::env::var_os(CASE).is_some() {
+            if !desktop_env::configured_here() {
+                assert!(desktop_env::can_configure());
+                let mut cmd = Command::new("/proc/self/exe");
+                cmd.args(std::env::args_os().skip(1));
+                desktop_env::for_webview(&mut cmd);
+                panic!("could not re-exec: {}", cmd.exec());
+            }
+            bootstrap().unwrap();
+            // 测试体位于测试线程，检查主线程的进程名。
+            let name = std::fs::read_to_string("/proc/self/comm").unwrap();
+            assert_eq!(name.trim(), env!("CARGO_BIN_NAME"));
+            return;
+        }
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CASE, "1")
+            .env_remove("WEBKIT_DISABLE_DMABUF_RENDERER")
+            .env_remove("IWORK_SOFTWARE_RENDERING_PID")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "{out:?}"
+        );
+    }
 
     #[test]
     fn t1_explicit_rendering_preferences_take_precedence() {
