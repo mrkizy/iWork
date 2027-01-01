@@ -249,15 +249,13 @@ impl Writer {
             }
             Event::Signal {
                 task,
-                attempt,
+                worker,
                 signal,
                 reply,
             } => {
-                if self
-                    .runs
-                    .get(&task)
-                    .is_none_or(|r| r.attempt != attempt || r.cancel.is_cancelled())
-                {
+                if self.runs.get(&task).is_none_or(|r| {
+                    r.worker != worker || r.cancel.is_cancelled() || r.idle.is_some()
+                }) {
                     let _ = reply.send(Err(Fault::conflict("会话已结束")));
                 } else {
                     if matches!(
@@ -276,23 +274,17 @@ impl Writer {
                     if let Signal::Question(form) = signal {
                         self.question(&task, form, reply)?;
                     } else {
-                        let result = self.signal(&task, &attempt, signal);
+                        let result = self.signal(&task, &worker, signal);
                         let _ = reply.send(result);
                     }
                 }
             }
+            Event::Idle { task, worker, next } => self.park(&task, &worker, next)?,
             Event::Finished {
                 task,
-                attempt,
+                worker,
                 result,
-            } => {
-                if self.runs.get(&task).is_some_and(|r| r.attempt == attempt) {
-                    self.runs.remove(&task);
-                    self.forms.remove(&task);
-                    self.flush(&task)?;
-                    self.finish(&task, result)?;
-                }
-            }
+            } => self.exited(&task, &worker, result)?,
             Event::Checked {
                 task,
                 landing,
@@ -329,17 +321,7 @@ impl Writer {
         });
     }
     fn schedule(&mut self) -> Result<()> {
-        for (task, r) in &self.runs {
-            if self
-                .board
-                .tasks
-                .get(task)
-                .is_some_and(|t| t.status == Status::Cancelling)
-            {
-                r.cancel.cancel();
-                self.forms.remove(task);
-            }
-        }
+        self.expire_idle(Instant::now());
         if !self.detected {
             return Ok(());
         }
@@ -356,12 +338,7 @@ impl Writer {
             self.dispatch()?
         }
         loop {
-            let busy = self
-                .runs
-                .keys()
-                .filter(|k| k.as_str() != ORCHESTRATOR && !self.forms.contains_key(*k))
-                .cloned()
-                .collect();
+            let busy = self.busy();
             match next_work(&self.board, &busy) {
                 Some(Work::Run(task)) => self.launch(&task)?,
                 Some(Work::Dependency(task, dep)) => {

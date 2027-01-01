@@ -248,9 +248,10 @@ fn running(dir: &DataDir) -> Writer {
     w.runs.insert(
         "a".into(),
         Running {
-            attempt: "one".into(),
+            worker: "one".into(),
             vendor: "vendor".into(),
             cancel: CancellationToken::new(),
+            idle: None,
         },
     );
     w
@@ -640,4 +641,201 @@ async fn t13_a4_interjections_follow_visible_output_even_after_reopen() {
     assert_eq!(reopened.board.tasks["a"].pending.len(), 3);
     assert_eq!(reopened.db.history("b", 0, 5).unwrap().len(), 1);
     assert!(reopened.db.checkpoints().unwrap().is_empty());
+}
+
+// 真实写入、重开与调度入口，独立覆盖热连接状态。
+fn active(w: &mut Writer, task: &str) {
+    w.change(|e| {
+        e.board.tasks.insert(task.into(),Task{
+          id:task.into(), root:task.into(), title:task.into(), depth:1, status:Status::Active,
+          session:format!("session-{task}"),attempt:"first".into(),vendor:"vendor".into(), ..Default::default()
+        });
+        e.send(task,json!({"kind":"confirm","title":"继续吗","situation":"准备完成","impact":"等待","question":"继续吗"}), vec![])?;
+        Ok(())
+    }).unwrap();
+    w.runs.insert(
+        task.into(),
+        Running {
+            worker: "first".into(),
+            vendor: "vendor".into(),
+            cancel: CancellationToken::new(),
+            idle: None,
+        },
+    );
+}
+
+fn park(w: &mut Writer, task: &str) -> oneshot::Receiver<SessionRequest> {
+    let (next, rx) = oneshot::channel();
+    w.accept(Event::Idle {
+        task: task.into(),
+        worker: "first".into(),
+        next,
+    })
+    .unwrap();
+    rx
+}
+
+#[tokio::test]
+async fn i5_r4_reply_uses_a_new_attempt_releases_a_slot_and_preserves_receipts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = open(&dir);
+    active(&mut w, "a");
+    assert!(w.busy().contains("a"));
+    let mut rx = park(&mut w, "a");
+    assert_eq!(w.board.tasks["a"].status, Status::Blocked);
+    assert!(w.board.tasks["a"].attempt.is_empty());
+    assert!(!w.busy().contains("a"));
+    let (reply, mut result) = oneshot::channel();
+    let invoke = || Signal::Invoke {
+        request: "same".into(),
+        tool: "iwork_send_letter".into(),
+        args: json!({"kind":"notice","title":"完成","text":"结果"}),
+    };
+    w.accept(Event::Signal {
+        task: "a".into(),
+        worker: "first".into(),
+        signal: invoke(),
+        reply,
+    })
+    .unwrap();
+    assert_eq!(result.try_recv().unwrap().unwrap_err().code, Code::Conflict);
+    let letter = w.board.letters.keys().next().unwrap().clone();
+    let answer = Answer {
+        action: "yes".into(),
+        text: "用户确认继续".into(),
+        ..Default::default()
+    };
+    w.change(|e| e.reply(&letter, answer.clone()).map(drop))
+        .unwrap();
+    assert_eq!(w.board.tasks["a"].status, Status::Queued);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(next_work(&w.board, &w.busy()), Some(Work::Run("a".into())));
+    w.change(|e| e.start("a").map(drop)).unwrap();
+    let t = &w.board.tasks["a"];
+    let attempt = t.attempt.clone();
+    let req = SessionRequest {
+        session: t.session.clone(),
+        input: turn_input(t),
+        ..Default::default()
+    };
+    assert!(w.offer("a", req).is_none());
+    assert!(w.busy().contains("a"));
+    let delivered = rx.try_recv().unwrap();
+    assert_eq!(delivered.session, "session-a");
+    assert!(delivered.input.contains("用户确认继续"));
+    for _ in 0..2 {
+        let (reply, mut result) = oneshot::channel();
+        w.accept(Event::Signal {
+            task: "a".into(),
+            worker: "first".into(),
+            signal: invoke(),
+            reply,
+        })
+        .unwrap();
+        result.try_recv().unwrap().unwrap();
+    }
+    assert!(
+        w.db.receipt(&format!("mcp/{attempt}/same"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(w.db.receipt("mcp/first/same").unwrap().is_none());
+    assert_eq!(w.board.letters.len(), 2);
+    drop(w);
+    let mut again = open(&dir);
+    assert_eq!(again.board.letters[&letter].answer, Some(answer.clone()));
+    assert!(
+        again
+            .change(|e| e.reply(&letter, answer).map(drop))
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn r4_t10_only_two_idle_processes_and_cancellation_waits_for_exit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = open(&dir);
+    for task in ["a", "b", "c"] {
+        active(&mut w, task);
+    }
+    let mut a = park(&mut w, "a");
+    let _b = park(&mut w, "b");
+    let mut c = park(&mut w, "c");
+    assert!(matches!(
+        c.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+    assert!(w.busy().contains("c"));
+    assert!(matches!(
+        a.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    w.change(|e| e.cancel("a").map(drop)).unwrap();
+    w.expire_idle(Instant::now());
+    assert!(w.runs["a"].cancel.is_cancelled());
+    assert!(w.busy().contains("a"));
+    assert_eq!(w.board.tasks["a"].status, Status::Cancelling);
+    w.accept(Event::Finished {
+        task: "a".into(),
+        worker: "first".into(),
+        result: Ok(()),
+    })
+    .unwrap();
+    assert_eq!(w.board.tasks["a"].status, Status::Cancelled);
+    assert!(matches!(
+        a.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+    assert!(!w.runs["b"].cancel.is_cancelled());
+    w.expire_idle(Instant::now() + Duration::from_secs(121));
+    assert!(w.runs["b"].cancel.is_cancelled());
+    w.accept(Event::Finished {
+        task: "b".into(),
+        worker: "first".into(),
+        result: Ok(()),
+    })
+    .unwrap();
+    assert_eq!(w.board.tasks["b"].status, Status::Blocked);
+    assert!(pending(&w.board, "b"));
+    drop(w);
+    let mut again = open(&dir);
+    again.recover().unwrap();
+    assert_eq!(again.board.tasks["b"].status, Status::Blocked);
+    assert_eq!(
+        again
+            .board
+            .letters
+            .values()
+            .filter(|l| l.task == "b")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn i5_v2_idle_disconnect_never_finishes_a_second_turn_or_loses_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = open(&dir);
+    active(&mut w, "a");
+    let _rx = park(&mut w, "a");
+    let head = w.head;
+    w.accept(Event::Finished {
+        task: "a".into(),
+        worker: "first".into(),
+        result: Err(Fault::unavailable("离线")),
+    })
+    .unwrap();
+    assert_eq!(head, w.head);
+    assert!(pending(&w.board, "a"));
+    assert_eq!(w.board.tasks["a"].status, Status::Blocked);
+    active(&mut w, "b");
+    drop(park(&mut w, "b"));
+    let req = SessionRequest {
+        input: "仍须投递".into(),
+        ..Default::default()
+    };
+    assert_eq!(w.offer("b", req).unwrap().input, "仍须投递");
 }

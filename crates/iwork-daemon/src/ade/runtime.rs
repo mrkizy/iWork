@@ -3,7 +3,7 @@ use iwork_app::ade::orchestrator_input;
 
 struct Bridge {
     task: Id,
-    attempt: Id,
+    worker: Id,
     addr: Address,
     stop: CancellationToken,
     questions: tokio::sync::Mutex<()>,
@@ -24,7 +24,7 @@ impl Channel for Bridge {
         self.addr
             .post(Event::Signal {
                 task: self.task.clone(),
-                attempt: self.attempt.clone(),
+                worker: self.worker.clone(),
                 signal,
                 reply,
             })
@@ -36,6 +36,21 @@ impl Channel for Bridge {
     }
     async fn cancelled(&self) {
         self.stop.cancelled().await
+    }
+    async fn next_turn(&self) -> Result<Option<SessionRequest>> {
+        if self.task == ORCHESTRATOR {
+            return Ok(None);
+        }
+        let (next, rx) = oneshot::channel();
+        self.addr
+            .post(Event::Idle {
+                task: self.task.clone(),
+                worker: self.worker.clone(),
+                next,
+            })
+            .await?;
+        // 调度方丢弃发送端即表示不再复用，按原路径正常结束进程。
+        Ok(rx.await.ok())
     }
 }
 
@@ -92,13 +107,16 @@ fn dispatch_request(root: &Path, board: &Board, idea: &Idea) -> SessionRequest {
 }
 
 impl Writer {
-    fn spawn(&mut self, task: &str, attempt: Id, req: SessionRequest) {
+    fn spawn(&mut self, task: &str, worker: Id, req: SessionRequest) {
+        let Some(req) = self.offer(task, req) else {
+            return;
+        };
         let cancel = CancellationToken::new();
         let task = task.to_owned();
         let addr = self.addr.clone();
         let channel = Bridge {
             task: task.clone(),
-            attempt: attempt.clone(),
+            worker: worker.clone(),
             addr: addr.clone(),
             stop: cancel.clone(),
             questions: Default::default(),
@@ -106,9 +124,10 @@ impl Writer {
         self.runs.insert(
             task.clone(),
             Running {
-                attempt: attempt.clone(),
+                worker: worker.clone(),
                 vendor: req.vendor.clone(),
                 cancel,
+                idle: None,
             },
         );
         let adapters = self.adapters.clone();
@@ -120,7 +139,7 @@ impl Writer {
             if addr
                 .post(Event::Finished {
                     task,
-                    attempt,
+                    worker,
                     result,
                 })
                 .await

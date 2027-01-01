@@ -212,7 +212,7 @@ impl Writer {
             Err(f) => Err(f),
         }
     }
-    pub(super) fn signal(&mut self, task: &str, attempt: &str, signal: Signal) -> Result<Value> {
+    pub(super) fn signal(&mut self, task: &str, worker: &str, signal: Signal) -> Result<Value> {
         match signal {
             Signal::Chunk {
                 source,
@@ -246,7 +246,15 @@ impl Writer {
                 request,
                 tool,
                 args,
-            } => return self.invoke(task, attempt, &request, &tool, args),
+            } => {
+                let attempt = self
+                    .board
+                    .tasks
+                    .get(task)
+                    .map(|t| t.attempt.clone())
+                    .unwrap_or_else(|| worker.into());
+                return self.invoke(task, &attempt, &request, &tool, args);
+            }
             Signal::Started {
                 session,
                 model,

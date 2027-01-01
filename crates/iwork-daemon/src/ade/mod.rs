@@ -5,6 +5,7 @@ mod checks;
 mod ipc;
 mod runtime;
 mod signals;
+mod standby;
 mod writer;
 pub(crate) use boot::run_identified;
 
@@ -64,13 +65,18 @@ enum Event {
     },
     Signal {
         task: Id,
-        attempt: Id,
+        worker: Id,
         signal: Signal,
         reply: Reply<Value>,
     },
+    Idle {
+        task: Id,
+        worker: Id,
+        next: oneshot::Sender<SessionRequest>,
+    },
     Finished {
         task: Id,
-        attempt: Id,
+        worker: Id,
         result: Result<()>,
     },
     Checked {
@@ -104,9 +110,11 @@ impl Address {
     }
 }
 struct Running {
-    attempt: Id,
+    // 同一进程可服务多个回合。回合编号以任务投影上的 attempt 为准。
+    worker: Id,
     vendor: Id,
     cancel: CancellationToken,
+    idle: Option<standby::Idle>,
 }
 struct Output {
     source: Id,

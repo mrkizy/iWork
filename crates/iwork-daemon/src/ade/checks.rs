@@ -222,9 +222,10 @@ impl Writer {
         self.runs.insert(
             task.to_string(),
             Running {
-                attempt: id(),
+                worker: id(),
                 vendor: t.vendor.clone(),
                 cancel: cancel.clone(),
+                idle: None,
             },
         );
         let spaces = self.spaces.clone();
