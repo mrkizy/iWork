@@ -15,7 +15,7 @@ pub const IGNORE_FILE: &str = ".gitignore";
 const ID_KEY: &str = "id";
 
 /// 新建与克隆的默认父目录：`~/iWork/projects`（Windows 为 `%USERPROFILE%\iWork\projects`）。
-/// 全局设置 `projects_root` 的初始值；用户可在设置里改。拿不到家目录时返回 `None`。
+/// 在新建或克隆时可另选目录。拿不到家目录时返回 `None`。
 pub fn default_projects_root() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("iWork").join("projects"))
 }
