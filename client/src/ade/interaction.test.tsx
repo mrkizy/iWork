@@ -247,3 +247,41 @@ it("V-4：首次续接前可为旧库未完成任务选择已登录的厂商", a
     expect(call.mock.calls.some(([, op, args]) => op === "set_model" && args?.vendor === "codex")).toBe(true),
   );
 });
+
+it.each(["先收到更新", "先收到拒绝"])("I-5：%s，已移走的信仍提示答复冲突及原信标题", async (order) => {
+  const b = sample(2);
+  b.letters.l1 = letter(1, "confirm");
+  b.letters.l2 = letter(2, "confirm");
+  const { call, change } = display(b);
+  click(/收件箱/);
+  let decline!: (error: Error) => void;
+  call.mockImplementationOnce(
+    () => new Promise((_, reject) => {
+      decline = reject;
+    }),
+  );
+  click("同意");
+  expect(call).toHaveBeenCalledWith("command", "reply", expect.objectContaining({ id: "l1" }));
+  const answered = () => change("letters", "l1", { ...b.letters.l1, state: "answered", answered_at: 100 });
+  if (order === "先收到更新") answered();
+  decline(Error("来信已处理或撤回"));
+  await Promise.resolve();
+  if (order === "先收到拒绝") answered();
+  expect(await screen.findByText("答复「请决定1」时出错。来信已处理或撤回")).toBeVisible();
+  expect(screen.getByText("请决定2", { selector: "strong" })).toBeInTheDocument();
+  expect(call.mock.calls.filter(([, op]) => op === "reply")).toHaveLength(1);
+});
+
+it("I-5：答复失败时保留仍待处理信件的草稿，允许再次提交", async () => {
+  const b = sample(1);
+  b.letters.l1 = letter(1, "confirm");
+  const { call } = display(b);
+  click(/收件箱/);
+  call.mockRejectedValueOnce({ message: "连接已断开" });
+  fireEvent.input(screen.getByLabelText("回复内容"), { target: { value: "原有附言" } });
+  click("不同意");
+  expect(await screen.findByText("答复「请决定1」时出错。连接已断开")).toBeVisible();
+  expect(screen.getByLabelText("回复内容")).toHaveValue("原有附言");
+  click("不同意");
+  expect(call.mock.calls.filter(([, op]) => op === "reply")).toHaveLength(2);
+});

@@ -364,6 +364,8 @@ function LetterView(p: { id: string; after: () => void }) {
       input?.focus();
       return;
     }
+    // 另一端可能先答完，订阅更新会把当前信件从列表和答复区一起移走。
+    const title = l().title;
     const answer = {
       action: value,
       text: text(),
@@ -376,7 +378,7 @@ function LetterView(p: { id: string; after: () => void }) {
       await v.cmd("reply", { id: p.id, answer, files: a.files() });
       p.after();
     } catch (e) {
-      fail(errorText(e));
+      v.notify(`答复「${title}」时出错。${errorText(e)}`);
     } finally {
       waiting(false);
     }
