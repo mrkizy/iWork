@@ -24,6 +24,35 @@ function open() {
   click("执行记录");
 }
 
+it("T-13：进入详情前后同一条流式正文连续，封存时替换并在重开时只读历史", async () => {
+  const board = sample(2);
+  board.tasks.t1.created = 3;
+  const { call, patch, change } = display(board);
+  const send = (task: string, messageId: string, text: string) =>
+    patch(create(AdeViewPatchSchema, { deltas: [{ task, messageId, role: "agent", text }] }));
+  send("t1", "a", "读取");
+  send("t2", "b", "其他任务的片段");
+  open();
+  send("t1", "a", "完成");
+  expect(await screen.findByText("读取完成")).toBeInTheDocument();
+  expect(screen.queryByText("其他任务的片段")).not.toBeInTheDocument();
+  const message = { id: "a", text: "读取完成。", at: 1, files: [], role: "agent" };
+  change("records", message.id, { task: "t1", message });
+  expect(screen.queryByText("读取完成")).not.toBeInTheDocument();
+  expect(screen.getAllByText(message.text)).toHaveLength(1);
+  fireEvent.keyDown(document, { key: "Escape" });
+  send("t1", "c", "关闭期间的后续内容");
+  call.mockResolvedValueOnce({
+    items: [{ seq: 1, message: { ...message, text: "历史里的正文" } }],
+    more: false,
+  });
+  click("测试任务1");
+  click("执行记录");
+  expect(await screen.findByText("历史里的正文")).toBeInTheDocument();
+  expect(screen.getByText("关闭期间的后续内容")).toBeInTheDocument();
+  expect(screen.queryByText(message.text)).not.toBeInTheDocument();
+});
+
 // jsdom 没有布局。按 72px 的真实行高和窗口外两个占位元素模拟布局。
 afterEach(() => vi.restoreAllMocks());
 function layout(box: HTMLElement) {

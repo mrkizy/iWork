@@ -23,7 +23,7 @@ export function Timeline(p: { id: string }) {
 
   const items = createMemo(() => {
     const byId = new Map(history().map((m) => [m.id, m]));
-    for (const m of Object.values(v.timeline)) if (m.task === p.id) byId.set(m.id, m);
+    for (const m of Object.values(v.timeline(p.id))) byId.set(m.id, m);
     const keys = Array.from(byId.keys());
     const index = new Map(keys.map((key, i) => [key, i]));
     return { byId, keys, index };

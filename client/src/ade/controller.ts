@@ -28,14 +28,34 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const [generation, reloaded] = createSignal(0);
   const [ready, setReady] = createSignal(false);
   const [root, selectRoot] = createSignal("");
-  const [detail, setDetail] = createSignal("");
+  const [detail, selectDetail] = createSignal("");
   const [currentLetter, selectLetter] = createSignal("");
   const [project, selectProject] = createSignal("");
   const [activeArchive, setArchive] = createSignal("");
   const [quickInput, requestInput] = createSignal(0);
   const [dropped, drop] = createSignal<Drop>({});
   const [cloneStatus, setCloneStatus] = createSignal("");
-  const [timeline, setTimeline] = createStore<Table<Message & { task: string }>>({});
+  // 未封存的正文属于各自的会话，不能因用户离开页面而截断。
+  const [streams, setStreams] = createStore<Table<Table<Message & { sealed: boolean }>>>({});
+  const timeline = (task: string): Table<Message> => streams[task] ?? {};
+  function prune(task: string, remove: (id: string) => boolean) {
+    if (!streams[task]) return;
+    setStreams(
+      produce((all) => {
+        const rows = all[task];
+        for (const id of Object.keys(rows)) if (remove(id)) delete rows[id];
+        if (!Object.keys(rows).length) delete all[task];
+      }),
+    );
+  }
+  function openDetail(id: string) {
+    const previous = detail();
+    if (previous === id) return;
+    batch(() => {
+      if (previous) prune(previous, (key) => streams[previous][key].sealed);
+      selectDetail(id);
+    });
+  }
   const pending = createMemo(() => Object.values(board.letters).filter((l) => l.state === "pending").length);
   const projects = createMemo(() => sortedProjects(board));
   const projectName = (id: string) => board.projects[id]?.name ?? "未登记项目";
@@ -44,7 +64,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
   function navigate(next: Page) {
     batch(() => {
       show(next);
-      setDetail("");
+      openDetail("");
       setArchive("");
     });
   }
@@ -55,7 +75,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
       navigate("tree");
       selectRoot(t.root);
       selectProject("");
-      setDetail(open ? task : "");
+      openDetail(open ? task : "");
       focusNode(task);
     });
   }
@@ -87,7 +107,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
       }
       if (p.snapshotJson.length) {
         set(reconcile(json<Board>(p.snapshotJson)));
-        setTimeline(reconcile({}));
+        setStreams(reconcile({}));
         setReady(true);
         setDiagnostic("");
         reloaded((n) => n + 1);
@@ -97,14 +117,13 @@ export function createView(io: Transport, notify: (s: string) => void) {
           id = change.id;
         if (key === "records") {
           const r = json<{ task: string; message: Message }>(change.valueJson);
-          if (r.task === detail()) setTimeline(r.message.id, { ...r.message, task: r.task });
-          // 总入口的已保存答复在 ideas 投影中，移除对应的临时片段。
-          else if (board.ideas[r.task] && timeline[r.message.id])
-            setTimeline(
-              produce((rows) => {
-                delete rows[r.message.id];
-              }),
-            );
+          if (r.task === detail()) {
+            if (!streams[r.task]) setStreams(r.task, {});
+            setStreams(r.task, r.message.id, { ...r.message, sealed: true });
+          } else if (streams[r.task]?.[r.message.id]) {
+            // 总入口从 ideas 读取封存正文，未打开的任务由历史查询提供。
+            prune(r.task, (id) => id === r.message.id);
+          }
           continue;
         }
         if (key === "settings") {
@@ -124,7 +143,10 @@ export function createView(io: Transport, notify: (s: string) => void) {
             else table[id] = json(change.valueJson);
           }),
         );
-        if (change.removed && key === "tasks" && detail() === id) setDetail("");
+        if (change.removed && (key === "tasks" || key === "ideas")) {
+          prune(id, () => true);
+          if (detail() === id) selectDetail("");
+        }
       }
       for (const d of p.deltas) {
         if (d.role === "diagnostic") {
@@ -135,23 +157,20 @@ export function createView(io: Transport, notify: (s: string) => void) {
           setCloneStatus(d.text);
           continue;
         }
-        if (!d.messageId || (d.task !== detail() && (!board.ideas[d.task] || d.role !== "agent"))) continue;
-        if (!timeline[d.messageId])
-          setTimeline(d.messageId, {
+        if (!d.messageId || (!board.tasks[d.task] && !(board.ideas[d.task] && d.role === "agent"))) continue;
+        if (!streams[d.task]) setStreams(d.task, {});
+        if (!streams[d.task][d.messageId])
+          setStreams(d.task, d.messageId, {
             id: d.messageId,
-            task: d.task,
+            sealed: false,
             role: d.role,
             text: "",
             files: [],
             at: Date.now(),
           });
-        setTimeline(d.messageId, "text", (s) => s + d.text);
+        setStreams(d.task, d.messageId, "text", (s) => s + d.text);
       }
     });
-  }
-  function openDetail(id: string) {
-    setTimeline(reconcile({}));
-    setDetail(id);
   }
   const cmd = (op: string, args: Args = {}) => io.call<Cmd>("command", op, args);
   const query = <T>(op: string, args: Args = {}) => io.call<T>("query", op, args);

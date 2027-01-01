@@ -27,7 +27,11 @@ export function Home() {
   let list!: HTMLDivElement;
   followBottom(
     () => list,
-    () => [ideas().length, ideas().at(-1)?.reply, Object.values(v.timeline).at(-1)?.text],
+    () => [
+      ideas().length,
+      ideas().at(-1)?.reply,
+      Object.values(v.timeline(v.board.reception.current)).at(-1)?.text,
+    ],
   );
   const send = (text: string, files: unknown[]) => v.act("submit_idea", { text, files });
   return (
@@ -96,8 +100,7 @@ function IdeaCard(p: { idea: Idea }) {
   const [selecting, choose] = createSignal(false);
   const task = () => v.board.tasks[p.idea.task];
   const live = () =>
-    Object.values(v.timeline)
-      .filter((m) => m.task === p.idea.id && m.role === "agent")
+    Object.values(v.timeline(p.idea.id))
       .map((m) => m.text)
       .join("");
   const reply = () => (p.idea.done ? p.idea.reply : p.idea.reply + live());
