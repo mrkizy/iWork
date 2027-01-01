@@ -27,6 +27,53 @@ def quantiles(samples):
     )
 
 
+def frame_state(response):
+    """仅返回合成测量的计数和时间，不输出页面或环境。"""
+    data = response["metrics"]
+    flags = ("test", "target", "changed", "screen", "duration", "stopped", "hidden", "visibility", "complete")
+    return {
+        "step": response["step"],
+        "visible": response.get("visible"),
+        "trace": response.get("trace"),
+        **{key: data.get(key) for key in flags},
+        "counts": {name: len(data[name]) for name in ("frames", "shown", "actions")},
+        "first": data["frames"][:6],
+        "last": data["frames"][-6:],
+    }
+
+
+def inspect_focus(root, response):
+    """隔离 CI 桌面在基线已失败后才做对照。先后两份数据均不改变原结果。"""
+    print("original", json.dumps(frame_state(response)), flush=True)
+    if os.getenv("GITHUB_ACTIONS") != "true" or root != Path(os.environ["RUNNER_TEMP"]) / "ade-frames":
+        return
+    if response["metrics"]["test"] != "baseline":
+        return
+    pid = (root / "client.pid").read_text().strip()
+    if not pid.isdecimal() or Path(f"/proc/{pid}/exe").resolve(strict=True) != root / "iwork/iwork-client":
+        raise RuntimeError("进程不属于该基准宿主")
+
+    def x(*args):
+        return subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=6)
+
+    def active():
+        return x("getactivewindow", "getwindowpid").stdout.strip() == pid
+
+    search = x("search", "--onlyvisible", "--pid", pid).stdout.split()
+    print("x11", {"owned_visible": len(search), "active": active()}, flush=True)
+    if len(search) != 1 or not search[0].isdecimal():
+        return
+    wid = search[0]
+    if x("getwindowpid", wid).stdout.strip() != pid:
+        raise RuntimeError("测试窗口所属进程已变更")
+    x("windowactivate", "--sync", wid).check_returncode()
+    x("windowfocus", "--sync", wid).check_returncode()
+    time.sleep(0.65)
+    print("focused", active(), flush=True)
+    repeat = step(root, "measure", test="baseline", count=240)
+    print("after focus", json.dumps(frame_state(repeat)), flush=True)
+
+
 def summarize(response, test, count):
     m = response["metrics"]
     if (
@@ -78,7 +125,15 @@ def measure(root, client):
 
     def record(test, count):
         response = step(root, "measure", test=test, count=count)
-        result = summarize(response, test, count)
+        try:
+            result = summarize(response, test, count)
+        except ValueError:
+            try:
+                inspect_focus(root, response)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                print("无法完成窗口对照", type(exc).__name__, flush=True)
+            raise
+        print("valid", json.dumps(frame_state(response)), flush=True)
         print(json.dumps(result, ensure_ascii=False), flush=True)
         report["results"].append(result)
 
