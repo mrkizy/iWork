@@ -157,6 +157,8 @@ pub struct Idea {
     pub model: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub actual_model: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub images_by_path: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub interrupted_form: Id,
     pub original: Message,

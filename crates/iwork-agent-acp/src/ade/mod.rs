@@ -2,6 +2,8 @@
 mod activity;
 mod catalog;
 mod contract;
+#[cfg(all(test, unix))]
+mod images_test;
 mod mcp;
 mod plans;
 mod provider;
@@ -76,7 +78,7 @@ impl Adapters {
                     return Ok(None);
                 }
                 let content = prompt_content(&mut req, accepts_images)?;
-                run_prompt(&wire, &id, content, channel.as_ref(), &process).await?;
+                run_prompt(&wire, &id, content, vendor, channel.as_ref(), &process).await?;
                 let next = tokio::select! {
                     result = channel.next_turn() => result?,
                     _ = channel.cancelled() => None,
@@ -126,10 +128,11 @@ async fn run_prompt(
     wire: &Wire,
     id: &SessionId,
     content: Vec<ContentBlock>,
+    vendor: Vendor,
     channel: &impl Channel,
     process: &SupervisedProcess,
 ) -> Result<()> {
-    let run = prompt(wire, id, content);
+    let run = prompt(wire, id, content, vendor, channel);
     tokio::pin!(run);
     tokio::select! {
         biased;
@@ -331,19 +334,54 @@ fn prompt_content(request: &mut SessionRequest, accepts_images: bool) -> Result<
     Ok(content)
 }
 
-async fn prompt(wire: &Wire, id: &SessionId, mut content: Vec<ContentBlock>) -> Result<()> {
+// 只保留原文字，避免对大图做第二份编码。调用方已经校验并在原文列出每一份附件的路径。
+fn path_alternative(vendor: Vendor, content: &[ContentBlock]) -> Option<ContentBlock> {
+    let [text @ ContentBlock::Text(body), images @ ..] = content else {
+        return None;
+    };
+    (vendor.id == "codex"
+        && !body.text.trim().is_empty()
+        && !images.is_empty()
+        && images.iter().all(|p| matches!(p, ContentBlock::Image(_))))
+    .then(|| text.clone())
+}
+
+// 仅原版适配器在插入消息前的这一种拒绝可确认尚未开始回合，见 ADR 0074。
+fn rejected_image(err: &agent_client_protocol::Error) -> bool {
+    err.code.value() == -32600
+        && err.message == "Invalid request"
+        && err.data.as_ref().and_then(|v| v.as_str())
+            == Some("The current model does not support image input")
+}
+
+async fn prompt(
+    wire: &Wire,
+    id: &SessionId,
+    mut content: Vec<ContentBlock>,
+    vendor: Vendor,
+    channel: &impl Channel,
+) -> Result<()> {
     if wire.updates.live.load(Ordering::Acquire) {
         wire.updates.resume()?;
     } else {
         wire.updates.begin(id.0.as_ref());
     }
+    let mut alternative = path_alternative(vendor, &content);
     loop {
         let turn = PromptRequest::new(id.clone(), content);
-        wire.cx
-            .send_request(turn)
-            .block_task()
-            .await
-            .map_err(protocol("session/prompt"))?;
+        if let Err(err) = wire.cx.send_request(turn).block_task().await {
+            if rejected_image(&err)
+                && let Some(text) = alternative.take()
+                && !wire.updates.cancelling.load(Ordering::Acquire)
+            {
+                channel.signal(Signal::ImagesByPath).await?;
+                content = vec![text];
+                continue;
+            }
+            return Err(protocol("session/prompt")(err));
+        }
+        // 此次已收到插入回执。用户问题等后续通知失败时不得再用原输入。
+        alternative = None;
         // v2 的回执只确认消息已受理，执行结果另由 state_update 发布。
         let Some(notice) = wire.updates.drain().await? else {
             return Ok(());

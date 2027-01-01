@@ -106,6 +106,11 @@ function IdeaCard(p: { idea: Idea }) {
         <div>
           <p class="prose">{p.idea.original.text}</p>
           <Files items={p.idea.original.files} vendor={p.idea.vendor} />
+          <Show when={p.idea.images_by_path}>
+            <span class="sub file-hint" role="status">
+              所选模型不接收图片，本次仅提供图片的本机文件路径。
+            </span>
+          </Show>
         </div>
       </div>
       <div class="row idea-meta">

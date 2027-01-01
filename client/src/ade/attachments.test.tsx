@@ -11,6 +11,35 @@ const file = {
 };
 const advise = "请在总入口、回复或插话输入框添加附件。";
 
+it("AC33 A-2：单个模型拒收图片时，仅在对应消息显示文件路径提示", () => {
+  const b = sample(1);
+  const image = { ...file, name: "测站.png", mime: "image/png" };
+  b.providers.codex.images = true;
+  b.providers.codex.image_support_known = true;
+  for (const id of ["a", "b"]) {
+    b.ideas[id] = {
+      id,
+      vendor: "codex",
+      original: { id, text: "看看测站 " + id, files: [image], role: "user", at: id === "a" ? 1 : 2 },
+      task: "",
+      reply: "保留原答复 " + id,
+      candidates: [],
+      receipt: null,
+      dispatched: false,
+      done: true,
+      error: "",
+    };
+  }
+  const { change, drop } = display(b);
+  const hint = /所选模型不接收图片，本次仅提供图片的本机文件路径/;
+  expect(screen.queryByText(hint)).toBeNull();
+  change("ideas", "a", { ...b.ideas.a, images_by_path: true });
+  drop({ files: [image] });
+  expect(screen.getByText(hint).closest("article")).toHaveTextContent("保留原答复 a");
+  expect(screen.queryByText(/Codex 不支持直接接收图片/)).toBeNull();
+  expect(screen.getByText("保留原答复 b")).toBeVisible();
+});
+
 it("AC33 A-2：检测结果到达后按厂商提示图片路径，适用于总入口、插话和答复", async () => {
   const b = sample(1);
   b.providers.codex.images = false;

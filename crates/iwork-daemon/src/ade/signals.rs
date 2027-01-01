@@ -242,6 +242,22 @@ impl Writer {
                 self.append(task, role, source, message, text)?;
             }
             Signal::Tool(text) => self.append(task, "tool", String::new(), String::new(), text)?,
+            Signal::ImagesByPath => self.change(|e| {
+                if task == ORCHESTRATOR {
+                    let id = &e.board.reception.current;
+                    let idea = e
+                        .board
+                        .ideas
+                        .get_mut(id)
+                        .ok_or_else(|| Fault::missing("未找到正在处理的想法"))?;
+                    idea.images_by_path = true;
+                } else {
+                    e.task(task)?;
+                    let note = "所选模型不接收图片，本次仅提供图片的本机文件路径。";
+                    e.record(task, e.message("system", note, vec![]));
+                }
+                Ok(())
+            })?,
             Signal::Invoke {
                 request,
                 tool,

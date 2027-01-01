@@ -46,6 +46,8 @@ pub enum Signal {
         text: String,
     },
     Tool(String),
+    /// 本轮模型明确拒收图片副本。只提示用户，不能当作运行时已接收消息。
+    ImagesByPath,
     Quota(String),
     /// 未报告选项时保留上一次列表，显式空列表则撤下所有选项。
     Model {

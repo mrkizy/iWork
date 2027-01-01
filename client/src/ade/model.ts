@@ -135,6 +135,7 @@ export type Idea = {
   vendor?: Id;
   model?: string;
   actual_model?: string;
+  images_by_path?: boolean;
   original: Message;
   reply: string;
   candidates: Placement[];

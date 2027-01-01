@@ -350,6 +350,94 @@ fn running(dir: &DataDir) -> Writer {
 }
 
 #[test]
+fn ac33_a2_model_image_notice_is_local_not_an_acknowledgement_or_a_catalog_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::from_root(tmp.path().join("data"));
+    let mut w = running(&dir);
+    let input = Message {
+        id: "file-input".into(),
+        role: "user".into(),
+        text: "核对测站".into(),
+        files: vec![FileRef {
+            name: "测站.png".into(),
+            mime: "image/png".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    w.change(|e| {
+        e.board.providers.insert(
+            "vendor".into(),
+            Provider {
+                id: "vendor".into(),
+                images: true,
+                image_support_known: true,
+                ..Default::default()
+            },
+        );
+        e.board.tasks.insert(
+            "a".into(),
+            Task {
+                id: "a".into(),
+                status: Status::Active,
+                vendor: "vendor".into(),
+                session: "original".into(),
+                inflight: vec![input.clone()],
+                ..Default::default()
+            },
+        );
+        for id in ["home", "other"] {
+            e.board.ideas.insert(
+                id.into(),
+                Idea {
+                    id: id.into(),
+                    vendor: "vendor".into(),
+                    original: input.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+        e.board.reception.current = "home".into();
+        Ok(())
+    })
+    .unwrap();
+    let (reply, mut result) = oneshot::channel();
+    w.accept(Event::Signal {
+        task: "a".into(),
+        worker: "one".into(),
+        signal: Signal::ImagesByPath,
+        reply,
+    })
+    .unwrap();
+    result.try_recv().unwrap().unwrap();
+    w.signal(ORCHESTRATOR, "home-worker", Signal::ImagesByPath)
+        .unwrap();
+    drop(w);
+    let restarted = open(&dir);
+    assert!(restarted.board.ideas["home"].images_by_path);
+    assert!(restarted.board.ideas["home"].reply.is_empty());
+    assert!(!restarted.board.ideas["other"].images_by_path);
+    assert!(restarted.board.providers["vendor"].images);
+    let task = &restarted.board.tasks["a"];
+    assert_eq!(task.inflight, [input]);
+    assert!(task.pending.is_empty() && task.unconfirmed.is_empty());
+    let history = restarted.db.history("a", 0, 10).unwrap();
+    assert_eq!(history.len(), 1);
+    let m = &history[0].1.message;
+    assert_eq!(m.role, "system");
+    assert!(m.text.contains("本机文件路径"));
+    let state: String = rusqlite::Connection::open(dir.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT consumption FROM ade_outbox WHERE id='file-input'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "unknown");
+}
+
+#[test]
 fn r6_t13_plan_text_keeps_its_own_history_after_reopen() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = DataDir::from_root(tmp.path().join("data"));
