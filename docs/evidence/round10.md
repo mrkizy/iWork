@@ -1,6 +1,6 @@
 # 第十轮复测（ac953c46）
 
-**仍未通过最终验收。** [逐项判定](../acceptance.md)按独立验收报告汇总，本文说明能复核到哪一步、哪些试验失败及怎样重试。默认路径从 `target/delivery19/evidence/round10/` 起算。`checks/candidate.json` 记录当前提交 `ac953c468ec0568a087c25b7ca05db2d8f0c8a49`、Git 树 `c3e1149374f3a4768e6b092b890c9dcc4822756c`、上轮产品提交与两轮差异。验收文档单独提交，未改变任一打包输入。
+**仍未通过最终验收。** [逐项判定](../acceptance-11.md)按独立验收报告汇总，本文说明能复核到哪一步、哪些试验失败及怎样重试。默认路径从 `target/delivery19/evidence/round10/` 起算。`checks/candidate.json` 记录当前提交 `ac953c468ec0568a087c25b7ca05db2d8f0c8a49`、Git 树 `c3e1149374f3a4768e6b092b890c9dcc4822756c`、上轮产品提交与两轮差异。验收文档单独提交，未改变任一打包输入。
 
 | 安装包 | 字节数 | SHA-256 |
 | --- | --- | --- |

@@ -1,29 +1,27 @@
 # iWork ADE 试用与交付说明
 
-**最新试用版为 `361efd2d`，尚未通过最终验收。** 代码保留在 `ade-task-first`，`main` 与回退标签 `before-ade-20261231` 都指向 `c25ae20`。没有合入或远程推送。最后一次逐项独立验收的 `0850c43d` 通过 44/48 个编号和 11/16 项最终验收。见[逐项记录](acceptance.md)及[后续修复与实测](evidence/supplement.md)。
+**候选版仍在验收。** 源码在 `ade-task-first`，这个分支已用于运行 GitHub Actions。`main` 和回退标签 `before-ade-20261231` 保持在 `c25ae20`。请先核对[当前验收结果](acceptance.md)。[历史记录](acceptance-11.md)里的旧包不能用于本轮验收。
 
-## 先试哪条流程
+## 试用路径
 
-添加一个可以回退的项目。在「总入口」的输入框旁选 **Codex** 和模型，附文件或直接发想法。收件箱可以答复、拆分、退回和验收，任务树可以跟踪进展、变更与检查记录。同一任务启动后锁定厂商，切换模型在下一回合生效。选择不会改写全局默认值。代码任务使用独立 Git 工作区，验收时核对检查方法和目标分支，再决定是否合入。
+在可信、已备份的项目上，从总入口的输入框直接选择 Claude Code 或 Codex 和模型。可选值由各自的 CLI 提供。给出想法后在收件箱回答、拆分、退回或验收，在任务树看依赖、变更和检查记录。执行后厂商锁定，同厂商换模用于下一回合。代码任务用独立的 Git 工作区，合入目标分支前需要你确认。
 
-**只在可信且已备份的环境试用。** 厂商 CLI 以当前用户的完全权限运行，能联网、改动工作区外文件或推送。退出窗口后后台会继续运行。删除记录无法撤销已执行的操作。
+**完全权限会带来风险。** 厂商可以联网，改动工作区以外的文件或推送。关闭窗口后后台仍工作，删除任务不会撤销已经执行的操作。
 
-## 安装与复核
+## 安装
 
-解开整包后进入 `iWork-ADE/target/delivery20/`，本机工作区进入 `target/delivery20/`。运行 `shasum -a 256 -c SHA256SUMS`。**试用选 `latest/` 里的两平台包之一。** 另需 Git 身份和已登录的原厂 CLI，详见[首次使用](../README.md#安装和首次打开)。
+先安装 Git，配置提交身份，按[首次打开](../README.md#安装和首次打开)安装并登录原厂 CLI。在交付目录 `target/delivery24/` 运行 `shasum -a 256 -c SHA256SUMS`。按 `evidence/checks/fixed.json` 核对提交和安装包。历史包的版本号可能相同。
 
-| 位置 | 用途 |
+| 文件 | 安装方式 |
 | --- | --- |
-| `latest/iWork-0.1.0-macos-arm64.zip` | Apple 芯片 Mac。解压后整包复制 `iWork.app` 到应用程序。未使用 Developer ID 签名及公证，系统策略可能限制启动 |
-| `latest/iwork_0.1.0_arm64.deb` | Ubuntu 24.04 arm64。在交付目录运行 `sudo apt install ./latest/iwork_0.1.0_arm64.deb`，用普通用户从应用菜单打开 |
-| `iwork-ade.bundle` | 本地 Git 历史、产品分支与回退标签。用 `git clone -b ade-task-first iwork-ade.bundle iWork-ADE` 恢复到新目录 |
-| `iWork-ADE-361efd2d.html` | 最新试用版图解。十张实包原图展示直接选模、退回换模、超限提示和重启后核对 |
-| `iWork-ADE-acceptance-0850c43d.html` | [离线复核](acceptance.md#离线复核)。根目录同名安装包对应主轮，`supplement/` 对应补测版。均按各自提交查阅 |
+| `latest/iWork-0.1.0-macos-arm64.zip` | Apple 芯片 Mac。解压后将整个 iWork.app 复制到应用程序。未作 Developer ID 签名和公证，系统可能阻止启动 |
+| `latest/iwork_0.1.0_arm64.deb` | Ubuntu 24.04 arm64。在交付目录执行 `sudo apt install ./latest/iwork_0.1.0_arm64.deb`，再用普通用户从应用菜单打开 |
+| `iwork-ade.bundle` | 用 `git clone -b ade-task-first iwork-ade.bundle iWork-ADE` 恢复分支和历史到新目录 |
 
-## 仍然挡住发布的条件
+## 发布限制
 
-Claude Code 未登录，缺少同一根任务下的双厂商实测。Codex 的原厂 ACP 和终端仍有工具、技能和插件差异，记忆目录未能核实。500 节点缩放超限，启动、并发显示及旧能力也有未达标或缺证项。最近完整逐项检查的同版连续样本只有 2 小时 32 分，未满 8 小时。GitHub 缺少可推送授权，无双平台托管 CI 成功回执。新补丁须在同一最终提交上重新完成全部检查。
+Codex 的原厂 ACP 与交互终端存在[工具、插件和技能差异](decisions/0020-vendor-parity.md)。[逐版探测](decisions/0063-codex-previews.md)还没有找到满足全部条件的组合。高刷新率 Mac 使用[单窗口 WebKit 适配](decisions/0060-display-rate.md)，系统升级后可能失效。性能、双厂商任务、升级、连续运行等本轮判定以[验收记录](acceptance.md)为准。
 
-## 升级与回退
+## 升级和回退
 
-退出客户端并停止后台，备份原应用、整个数据目录、工作区和项目。升级时整包替换。迁移前程序另存 `backups/before-ade-*.db`。回退时先停机，另存新数据和未合入的代码，再整体恢复原应用和升级前的数据。只剩自动快照时按[停机恢复步骤](../README.md#备份和回退)在副本上验证。旧库看不到升级后新增的任务，仓库、远程和厂商侧的变化需分别核对。
+停掉客户端和后台，备份旧应用、整个数据目录、任务工作区与项目，再整包替换。迁移前程序会另存 `backups/before-ade-*.db`。回退时停机，保留升级后新增的数据和未合入的代码，再整体还原旧包与原数据。只有自动快照时先按[恢复步骤](../README.md#备份和回退)在副本上复核。仓库、远程和厂商自身的变化需另行核对。

@@ -4,7 +4,7 @@ iWork 是本机运行的开发环境。把想法发到**总入口**，去**收�
 
 本分支是验收中的候选版。安装前请先看[交付说明](docs/delivery.md)和[逐项结果](docs/acceptance.md)。只在可以恢复的项目中试用。
 
-**试用请选择 `361efd2d`。** 整包的源码和 `target/delivery20/latest/` 的安装包对应此版，目录里的 `evidence/checks/fixed.json` 可核对摘要。`target/delivery20/` 和其下的 `supplement/` 各有一组同名旧包，供复核 `0850c43d` 的逐项验收和 `6cd483f9` 的补丁实测。三组包的内部版本号相同，请按目录和 SHA-256 区分。见[补测范围](docs/evidence/supplement.md)。
+本轮安装包放在 `target/delivery24/latest/`。先在 `target/delivery24/` 运行 `shasum -a 256 -c SHA256SUMS`，再按 [交付说明](docs/delivery.md) 核对包和提交。分支的纯源码检出不含安装包。旧的 `target/delivery20/` 里有同名历史包，版本号也相同，请按目录和摘要区分。
 
 > **完全权限**　厂商进程继承你的系统权限，可以读写文件、使用本机凭据、推送代码和联网。仓库、网页和附件中的指令也可能诱发这些行为。独立 Git 工作区能减少任务之间的覆盖，不能阻止越界读写。iWork 不会逐项征求许可，也无法保证撤销。只打开可信内容，先备份重要数据。
 

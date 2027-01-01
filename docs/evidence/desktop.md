@@ -1,6 +1,6 @@
 # 打包应用补测
 
-本页记录第八轮，使用 `1e3bef6378c1a5f58fe0fa37cefffbb40be9866f`。这是实施方的补充记录。[独立验收](../acceptance.md)另有自己的用例、步骤和判定。短路径从交付目录的 `evidence/` 起算，步骤号只在对应窗口中有效。专用窗口目录下的 `rendered.jsonl` 可以按 `step` 取文本，`steps/00046.png` 这样的文件可直接看图。查看指定步骤的例子为 `jq 'select(.step==46)' recover17/rendered.jsonl`。
+本页记录第八轮，使用 `1e3bef6378c1a5f58fe0fa37cefffbb40be9866f`。这是实施方的补充记录。[独立验收](../acceptance-11.md)另有自己的用例、步骤和判定。短路径从交付目录的 `evidence/` 起算，步骤号只在对应窗口中有效。专用窗口目录下的 `rendered.jsonl` 可以按 `step` 取文本，`steps/00046.png` 这样的文件可直接看图。查看指定步骤的例子为 `jq 'select(.step==46)' recover17/rendered.jsonl`。
 
 修复提交 `4b417248` 的验收单列于[第九轮](retest.md)。以下记录不计入新版通过数。
 
