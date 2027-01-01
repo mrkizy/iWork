@@ -33,8 +33,8 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_16"] }
 # 客户端 macOS 上的 Dock 角标与跳动、退出菜单的 Option 替换项（T09 步 5a）：没有窗口时只能经 NSApp 做。
 # 与 tauri 带进来的同一版本，只开用到的几个类。
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSMenu", "NSMenuItem"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSArray"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSMenu", "NSMenuItem", "NSScreen"] }
 # 系统文件选择框（回形针、「重新定位」；T09 组 2b）。关默认 feature：Linux 走 gtk3、Windows 走 common-controls-v6
 # （产品负责人 2026-11-11 定）。
 rfd = { version = "=0.17.2", default-features = false, features = ["gtk3", "common-controls-v6"] }

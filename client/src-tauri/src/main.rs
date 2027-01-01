@@ -2,6 +2,8 @@
 #[cfg(target_os = "linux")]
 mod clipboard;
 mod dock;
+#[cfg(target_os = "macos")]
+mod frame_rate;
 mod native;
 #[cfg(any(target_os = "linux", test))]
 mod rendering;
@@ -227,6 +229,8 @@ fn main() {
             let client = app.state::<Desktop>().inner().clone();
             tauri::async_runtime::spawn(async move { client.prepare().await });
             let _window = main_window(app).build()?;
+            #[cfg(target_os = "macos")]
+            frame_rate::configure(&_window);
             #[cfg(target_os = "linux")]
             rendering::configure(&_window);
             Ok(())
