@@ -116,13 +116,16 @@ impl Transcript {
         let take = block.floor_char_boundary(limit.saturating_sub(self.written).min(block.len()));
         self.written = self.written.saturating_add(block.len());
         // 摘要永远反映最后输出，包括超过制品上限后仍要读取的退出状态。
-        self.tail
-            .push_str(&block[block.ceil_char_boundary(block.len().saturating_sub(EXCERPT))..]);
-        self.tail.drain(
-            ..self
-                .tail
-                .ceil_char_boundary(self.tail.len().saturating_sub(EXCERPT)),
-        );
+        if block.len() >= EXCERPT {
+            // 首字节落在多字节字符内时，宁可少几个字节，也不能从旧块拼接不相邻的内容。
+            self.tail.clear();
+            self.tail
+                .push_str(&block[block.ceil_char_boundary(block.len() - EXCERPT)..]);
+        } else {
+            let drop = (self.tail.len() + block.len()).saturating_sub(EXCERPT);
+            self.tail.drain(..self.tail.ceil_char_boundary(drop));
+            self.tail.push_str(&block);
+        }
         if take == 0 {
             return Ok(());
         }
@@ -231,6 +234,33 @@ mod tests {
         assert!(text.contains("已省略"));
         assert!(text.ends_with("\nfinal\n"));
         assert!(!text.contains('X'));
+    }
+
+    #[tokio::test]
+    async fn i9_preview_is_a_contiguous_utf8_suffix_after_every_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files(dir.path().into());
+        let mut t = Transcript::default();
+        let mut complete = String::new();
+        for block in [
+            "old bytes\n".to_string(),
+            "厚".repeat(EXCERPT),
+            "end\n".to_string(),
+            "🍂".repeat(EXCERPT / 4 + 1) + "a",
+            "🍂".repeat(EXCERPT / 4 + 1) + "ab",
+            "🍂".repeat(EXCERPT / 4 + 1) + "abc",
+            "é".repeat(EXCERPT / 2) + "!",
+            "z".repeat(EXCERPT),
+            "x".repeat(EXCERPT - 1),
+            "组e\u{301}\n".to_string(),
+            String::new(),
+        ] {
+            complete.push_str(&block);
+            t.pending.push_str(&block);
+            t.flush(&files).await.unwrap();
+            let start = complete.ceil_char_boundary(complete.len().saturating_sub(EXCERPT));
+            assert_eq!(t.tail, &complete[start..]);
+        }
     }
 
     #[tokio::test]
