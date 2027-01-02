@@ -2,9 +2,9 @@
 
 iWork 是本机运行的开发环境。把想法发到**总入口**，去**收件箱**决定需要你拍板的事，在**任务树**查看依赖、改动和交付。每个任务由 Claude Code 或 Codex 执行。关掉窗口后，后台仍继续调度。
 
-**本分支为尚未通过全部验收的候选版。** 第 13 轮独立核对 88 项，77 项通过、8 项不通过、3 项缺证。输入框直选和两家 CLI 的模型列表均已通过。厂商工具差异、长时内存增长和缩放帧时仍影响交付。安装前请先看[交付说明](docs/delivery.md)和[逐项结果](docs/acceptance.md)。只在可以恢复的项目中试用。
+**本分支为尚未通过全部验收的候选版。** 第 13 轮和实屏补验核对送测包 `4d6de3c7` 的 88 项，77 项通过、9 项不通过、2 项缺证。输入框直选和两家 CLI 的模型列表均已通过。厂商工具差异、长时内存增长和缩放帧时仍影响交付。安装前请先看[交付说明](docs/delivery.md)和[逐项结果](docs/acceptance.md)。只在可以恢复的项目中试用。
 
-可在交付目录直接打开 `iWork-ADE-4d6de3c7.html` 检索判定、界面操作、计时样本和安装包摘要。另有 [实包与复核方法](docs/evidence/round13.md)。
+本机打开 `target/visible25/index.html` 查阅[实屏补验与收件箱试验](docs/evidence/screen25.md)。`target/delivery25/iWork-ADE-4d6de3c7.html` 保留[补验前的独立报告](docs/evidence/round13.md)。后续收件箱修复 `da04a754` 已单独测试，仍需整轮复验。
 
 本轮安装包放在 `target/delivery25/latest/`。先在 `target/delivery25/` 运行 `shasum -a 256 -c SHA256SUMS`，再按 [交付说明](docs/delivery.md) 核对包和提交。分支的纯源码检出不含安装包。历史包可能同名同版本，请按目录和摘要区分。
 
