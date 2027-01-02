@@ -6,6 +6,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
 } from "solid-js";
@@ -63,7 +64,13 @@ export function Inbox() {
   function move(step: number) {
     const n = rows().findIndex((l) => l.id === current()?.id);
     const next = rows()[n + step];
-    if (next) v.selectLetter(next.id);
+    if (!next) return;
+    const hadFocus = document.activeElement?.matches('[role="listbox"] > button[role="option"]');
+    v.selectLetter(next.id);
+    if (hadFocus)
+      queueMicrotask(() =>
+        document.getElementById("letter-" + current()?.id)?.focus({ preventScroll: true }),
+      );
   }
   function completed(id: string) {
     const next = rows().find(
@@ -88,11 +95,6 @@ export function Inbox() {
   };
   onMount(() => document.addEventListener("keydown", keys));
   onCleanup(() => document.removeEventListener("keydown", keys));
-  createEffect(() => {
-    const id = current()?.id;
-    if (id)
-      queueMicrotask(() => document.getElementById("letter-" + id)?.scrollIntoView?.({ block: "nearest" }));
-  });
   return (
     <div class="page">
       <Title title="收件箱" detail={v.pending() + " 封待答复"}>
@@ -142,29 +144,7 @@ export function Inbox() {
               </select>
             </Show>
           </div>
-          <div class="scroll list" role="listbox" aria-label="信件列表">
-            <For each={rows()} fallback={<div class="list-empty">没有符合条件的信件</div>}>
-              {(l) => (
-                <button
-                  id={"letter-" + l.id}
-                  role="option"
-                  aria-selected={current()?.id === l.id}
-                  onClick={() => v.selectLetter(l.id)}
-                >
-                  <span class="row">
-                    <span class="tag" data-kind={category(l)}>
-                      {kinds[category(l)]}
-                    </span>
-                    <span class="sub">{states[l.state]}</span>
-                    <span class="space" />
-                    <time>{time(l.created)}</time>
-                  </span>
-                  <strong>{l.title}</strong>
-                  <span class="sub clipped">{v.board.tasks[l.task]?.title ?? "总入口"}</span>
-                </button>
-              )}
-            </For>
-          </div>
+          <LetterList rows={rows()} selected={current()} />
         </aside>
         <Show
           when={current()?.id}
@@ -178,6 +158,95 @@ export function Inbox() {
           {(id) => <LetterView id={id} after={() => completed(id)} />}
         </Show>
       </div>
+    </div>
+  );
+}
+
+// 仅限制长信件列表的 DOM 数量。行号始终按完整筛选结果计算。
+function LetterList(p: { rows: Letter[]; selected?: Letter }) {
+  const v = useView();
+  let list!: HTMLDivElement;
+  const large = createMemo(() => p.rows.length > 64);
+  const [pitch, stride] = createSignal(128);
+  const [top, offset] = createSignal(0);
+  const [height, resize] = createSignal(680);
+  const margin = 8;
+  const count = createMemo(() => Math.ceil(height() / pitch()) + 1 + 2 * margin);
+  const first = createMemo(() =>
+    large() ? Math.max(0, Math.min(Math.floor(top() / pitch()) - margin, p.rows.length - count())) : 0,
+  );
+  const mounted = createMemo(() => (large() ? p.rows.slice(first(), first() + count()) : p.rows));
+  const index = createMemo(() => (p.selected ? p.rows.indexOf(p.selected) : -1));
+  const selectedId = createMemo(() => p.selected?.id);
+  function measure() {
+    if (!list) return;
+    if (list.clientHeight) resize(list.clientHeight);
+    const head = list.querySelector("button");
+    const next = head?.nextElementSibling;
+    if (large() && head && next) {
+      const measured = next.getBoundingClientRect().top - head.getBoundingClientRect().top;
+      if (measured > 0) stride(measured);
+    }
+  }
+  function reveal() {
+    const i = index();
+    if (i < 0) return;
+    if (!large()) {
+      if (!i) list.scrollTop = 0;
+      list.querySelectorAll("button")[i]?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    const y = i * pitch();
+    if (y < list.scrollTop) list.scrollTop = y;
+    else if (y + pitch() > list.scrollTop + height()) list.scrollTop = y + pitch() - height();
+    offset(list.scrollTop);
+  }
+  onMount(() => {
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    onCleanup(() => observer.disconnect());
+  });
+  createEffect(on(large, measure));
+  createEffect(on([index, selectedId, pitch, height, large], reveal));
+
+  return (
+    <div
+      ref={list}
+      class="scroll list"
+      classList={{ "long-inbox": large() }}
+      role="listbox"
+      aria-label="信件列表"
+      onScroll={() => offset(list.scrollTop)}
+    >
+      <Show when={large()}>
+        <div aria-hidden="true" style={{ height: first() * pitch() + "px" }} />
+      </Show>
+      <For each={mounted()} fallback={<div class="list-empty">没有符合条件的信件</div>}>
+        {(l, i) => (
+          <button
+            id={"letter-" + l.id}
+            role="option"
+            aria-selected={selectedId() === l.id}
+            aria-setsize={p.rows.length}
+            aria-posinset={first() + i() + 1}
+            onClick={() => v.selectLetter(l.id)}
+          >
+            <span class="row">
+              <span class="tag" data-kind={category(l)}>
+                {kinds[category(l)]}
+              </span>
+              <span class="sub">{states[l.state]}</span>
+              <span class="space" />
+              <time>{time(l.created)}</time>
+            </span>
+            <strong>{l.title}</strong>
+            <span class="sub clipped">{v.board.tasks[l.task]?.title ?? "总入口"}</span>
+          </button>
+        )}
+      </For>
+      <Show when={large()}>
+        <div aria-hidden="true" style={{ height: (p.rows.length - first() - mounted().length) * pitch() + "px" }} />
+      </Show>
     </div>
   );
 }

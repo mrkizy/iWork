@@ -10,6 +10,9 @@
 .list>button:hover {background:var(--surf2)}
 .list>button.selected,.list>button[aria-selected="true"] {background:var(--sel);border-color:color-mix(in srgb,var(--brand) 15%,transparent)}
 .list strong,.tree-node strong {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere;line-height:1.5}
+.list.long-inbox {overflow-anchor:none}
+.list.long-inbox>button>strong {height:3em}
+.list.long-inbox>button>.sub {min-height:1lh}
 .list .clipped {max-width:100%}
 .list .row {gap:6px}
 .list-empty {font-size:var(--fs-sm2);color:var(--tx3);padding:12px 10px}
