@@ -1,6 +1,6 @@
 # iWork ADE 试用与交付说明
 
-**候选版仍在验收。** 源码在 `ade-task-first`，这个分支已用于运行 GitHub Actions。`main` 和回退标签 `before-ade-20261231` 保持在 `c25ae20`。请先核对[当前验收结果](acceptance.md)。[历史记录](acceptance-11.md)里的旧包不能用于本轮验收。
+**尚未通过全部验收，未合入 `main`。** 实包来自 `ade-task-first` 的 `4d6de3c7`。独立核对 88 项，77 项通过、8 项不通过、3 项缺证。[逐项结果](acceptance.md)和[复核方法](evidence/round13.md)列出原始记录。`main` 和回退标签 `before-ade-20261231` 保持在 `c25ae20`。
 
 ## 试用路径
 
@@ -18,9 +18,11 @@
 | `latest/iwork_0.1.0_arm64.deb` | Ubuntu 24.04 arm64。在交付目录执行 `sudo apt install ./latest/iwork_0.1.0_arm64.deb`，再用普通用户从应用菜单打开 |
 | `iwork-ade.bundle` | 用 `git clone -b ade-task-first iwork-ade.bundle iWork-ADE` 恢复分支和历史到新目录 |
 
-## 发布限制
+## 验证情况和限制
 
-Codex 的原厂 ACP 与交互终端存在[工具、插件和技能差异](decisions/0020-vendor-parity.md)。[逐版探测](decisions/0063-codex-previews.md)还没有找到满足全部条件的组合。高刷新率 Mac 使用[单窗口 WebKit 适配](decisions/0060-display-rate.md)，系统升级后可能失效。性能、双厂商任务、升级、连续运行等本轮判定以[验收记录](acceptance.md)为准。
+- 两项增补通过。输入框直选厂商和模型，目录取自本机 Codex、远端 Mac 上的 Claude Code。各两次分别读到 9 项和 15 项。22 个开发任务和一份 6,000 行差异交付后，102,360 个事件回放一致。
+- [原厂 ACP 与终端](decisions/0020-vendor-parity.md)的工具和插件仍有差异。含开发的八小时物理占用增长超过 10%，500 节点缩放在两次无并发虚拟屏上的 P95 分别为 28 和 55 毫秒，要求为 16.7 毫秒。高刷新率 Mac 使用[单窗口 WebKit 适配](decisions/0060-display-rate.md)，系统升级后可能失效。
+- 两台 Mac 锁屏期的并发显示耗时、部分冷续接中的厂商等待、真实不支持图片的型号及历史开发过程仍缺证。在交付目录打开 `iWork-ADE-4d6de3c7.html` 查阅。实包固定在送测提交，`reports.bundle` 只补四份文档。
 
 ## 升级和回退
 
