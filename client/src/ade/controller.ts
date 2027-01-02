@@ -38,7 +38,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const [dropped, drop] = createSignal<Drop>({});
   const [cloneStatus, setCloneStatus] = createSignal("");
   // 未封存的正文属于各自的会话，不能因用户离开页面而截断。
-  type StreamRow = Message & { sealedAt: number };
+  type StreamRow = Message & { sealedAt: number; frameSeq: bigint };
   const [streams, setStreams] = createStore<Table<Table<StreamRow>>>({});
   const timeline = (task: string): Table<StreamRow> => streams[task] ?? {};
   const readers = new Map<string, number>();
@@ -130,7 +130,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
           const r = json<{ task: string; message: Message }>(change.valueJson);
           if (readers.has(r.task)) {
             if (!streams[r.task]) setStreams(r.task, {});
-            setStreams(r.task, r.message.id, { ...r.message, sealedAt: ++sealOrder });
+            setStreams(r.task, r.message.id, { ...r.message, sealedAt: ++sealOrder, frameSeq: p.seq });
           } else if (streams[r.task]?.[r.message.id]) {
             // 总入口从 ideas 读取封存正文，未打开的任务由历史查询提供。
             prune(r.task, (id) => id === r.message.id);
@@ -176,6 +176,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
           setStreams(d.task, d.messageId, {
             id: d.messageId,
             sealedAt: 0,
+            frameSeq: 0n,
             role: d.role,
             text: "",
             files: [],

@@ -20,7 +20,7 @@ export function Timeline(p: { id: string }) {
   const [failed, setFailed] = createSignal(false);
   // VirtualRows 在动画帧中读取该值。在组件内部拥有依赖，避免 JSX 在回调里临时创建计算。
   const canPage = createMemo(() => more() && !failed());
-  let before = 0;
+  const [before, setBefore] = createSignal(0);
   let request = 0;
 
   const live = createMemo(() => {
@@ -29,9 +29,14 @@ export function Timeline(p: { id: string }) {
     // 查询期间订阅可能跑过整页。比本页最早一行更早封存的记录，只能经向前翻页显示。
     const first = loaded.idAt(0);
     const boundary = first ? rows[first]?.sealedAt : 0;
+    const cursor = before();
     const keys = Object.keys(rows).filter((id) => {
       if (loaded.ordinal(id) !== undefined) return false;
-      return !boundary || !rows[id].sealedAt || rows[id].sealedAt > boundary;
+      const row = rows[id];
+      if (!row.sealedAt) return true;
+      if (boundary) return row.sealedAt > boundary;
+      // 查询也可能领先。若整批事件还未到达页首，就不能把其中的旧行接到页尾。
+      return row.frameSeq === 0n || row.frameSeq >= cursor;
     });
     return { keys, index: new Map(keys.map((key, i) => [key, i])) };
   });
@@ -78,12 +83,13 @@ export function Timeline(p: { id: string }) {
     work(true);
     setFailed(false);
     try {
-      const page = await v.query<History>("history", { id: p.id, before });
+      const cursor = before();
+      const page = await v.query<History>("history", { id: p.id, before: cursor });
       if (ticket !== request) return;
       const next = page.items[0]?.seq ?? 0;
-      if (page.more && (!next || (before && next >= before))) throw Error("读取历史时收到无效页码");
-      before = next;
+      if (page.more && (!next || (cursor && next >= cursor))) throw Error("读取历史时收到无效页码");
       batch(() => {
+        setBefore(next);
         setHistory((rows) => {
           rows.prepend(page.items.map((row) => row.message));
           return rows;
@@ -102,7 +108,7 @@ export function Timeline(p: { id: string }) {
   createEffect(
     on(v.generation, () => {
       request++;
-      before = 0;
+      setBefore(0);
       work(false);
       setMore(false);
       setCenter("");

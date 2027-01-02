@@ -352,3 +352,37 @@ it("T-13：在其他标签页封存的消息，返回时即使历史仍未返回
   expect(screen.getAllByText("核实数据行 2")).toHaveLength(1);
   expect(screen.queryByText("未完成片段")).not.toBeInTheDocument();
 });
+
+it("T-13 A-4：查询赶在订阅前面返回时，不把旧行短暂放到末尾", async () => {
+  const { call, patch } = display(sample(1));
+  let finish!: (value: History) => void;
+  call.mockReturnValueOnce(
+    new Promise<History>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  open();
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  const push = (first: number, count: number) =>
+    patch(
+      create(AdeViewPatchSchema, {
+        seq: BigInt(first + count - 1),
+        changes: page(first, count).items.map(({ message }) => ({
+          collection: "records",
+          id: message.id,
+          valueJson: encode({ task: "t1", message }),
+        })),
+      }),
+    );
+  push(98, 2);
+  finish(page(101, 100));
+  await screen.findByRole("button", { name: "加载更早记录" });
+  expect(screen.queryByText("核实数据行 99")).not.toBeInTheDocument();
+  push(100, 1);
+  expect(screen.queryByText("核实数据行 100")).not.toBeInTheDocument();
+  // 同一批里同时有页内记录和快照之后的新增项。
+  push(101, 101);
+  expect(screen.getAllByText("核实数据行 200")).toHaveLength(1);
+  expect(screen.getAllByText("核实数据行 201")).toHaveLength(1);
+  expect(screen.queryByText("核实数据行 100")).not.toBeInTheDocument();
+});
