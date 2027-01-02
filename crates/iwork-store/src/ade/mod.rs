@@ -38,6 +38,13 @@ impl From<DatabaseError> for Fault {
 const HISTORY: &str =
     "SELECT seq,data FROM ade_records WHERE task=?1 AND seq<=?2 ORDER BY seq DESC LIMIT ?3";
 
+/// 一次打开或翻页的结果。已封存的记录按序号升序，未封存的按首次到达顺序。
+pub struct HistoryPage {
+    pub records: Vec<(u64, Record)>,
+    pub pending: Vec<Record>,
+    pub more: bool,
+}
+
 pub struct TaskStore {
     db: Connection,
 }
@@ -101,30 +108,37 @@ impl TaskStore {
         Ok(())
     }
     pub fn checkpoints(&self) -> Result<Vec<Record>> {
-        // 单写线程按首次出现的顺序插入。后续 UPSERT 只更新正文，保留 rowid。
-        // 同一毫秒的记录或系统时间回拨时，按时间与随机编号排序会破坏这一顺序。
-        let mut stmt = self
-            .db
-            .prepare("SELECT task,id,role,body,at FROM ade_checkpoints ORDER BY rowid")
-            .map_err(DatabaseError::from)?;
-        let records = stmt
-            .query_map([], |row| {
-                Ok(Record {
-                    task: row.get(0)?,
-                    message: Message {
-                        id: row.get(1)?,
-                        role: row.get(2)?,
-                        text: row.get(3)?,
-                        at: row.get(4)?,
-                        files: vec![],
-                    },
-                })
-            })
-            .map_err(DatabaseError::from)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(DatabaseError::from)?;
-        Ok(records)
+        read_checkpoints(&self.db, None)
     }
+
+    /// 记录封存时检查点会在同一事务中被移除。两次查询如果看到不同版本，
+    /// 提交可能刚好发生在中间，使正在打开的这一页暂时丢失最后一条消息。
+    pub fn history_page(&mut self, id: &str, before: u64, limit: usize) -> Result<HistoryPage> {
+        let tx = self.db.transaction().map_err(DatabaseError::from)?;
+        let records = read_history(&tx, id, before, limit)?;
+        let more = match records.first() {
+            Some((first, _)) if *first > 1 => tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ade_records WHERE task=?1 AND seq<?2)",
+                    params![id, integer(*first)?],
+                    |row| row.get(0),
+                )
+                .map_err(DatabaseError::from)?,
+            _ => false,
+        };
+        let pending = if before == 0 {
+            read_checkpoints(&tx, Some(id))?
+        } else {
+            Vec::new()
+        };
+        tx.commit().map_err(DatabaseError::from)?;
+        Ok(HistoryPage {
+            records,
+            more,
+            pending,
+        })
+    }
+
     pub fn search(&self, needle: &str) -> Result<Vec<Id>> {
         let mut stmt=self.db.prepare("SELECT DISTINCT task FROM ade_records WHERE instr(lower(json_extract(CAST(data AS TEXT),'$.message.text')), lower(?1))>0 ORDER BY task DESC").map_err(DatabaseError::from)?;
         Ok(stmt
@@ -183,32 +197,69 @@ impl Journal for TaskStore {
         Ok(receipt)
     }
     fn history(&self, id: &str, before: u64, limit: usize) -> Result<Vec<(u64, Record)>> {
-        // 游标 0 表示最新一页。把分支留在 SQL 外，确保联合索引按 task 和 seq 定位。
-        let upper = if before == 0 {
-            i64::MAX
-        } else {
-            integer(before)? - 1
-        };
-        let mut stmt = self.db.prepare(HISTORY).map_err(DatabaseError::from)?;
-        let mut rows = stmt
-            .query(params![id, upper, integer(limit)?])
-            .map_err(DatabaseError::from)?;
-        let mut batch = Vec::new();
-        let mut bytes = 0;
-        while let Some(row) = rows.next().map_err(DatabaseError::from)? {
-            let value: Vec<u8> = row.get(1).map_err(DatabaseError::from)?;
-            bytes += value.len();
-            batch.push((
-                number(row, 0).map_err(DatabaseError::from)?,
-                serde_json::from_slice(&value)?,
-            ));
-            if bytes >= 1024 * 1024 {
-                break;
-            }
-        }
-        batch.reverse();
-        Ok(batch)
+        read_history(&self.db, id, before, limit)
     }
+}
+
+fn read_checkpoints(db: &Connection, task: Option<&str>) -> Result<Vec<Record>> {
+    // 单写线程按首次出现的顺序插入。后续 UPSERT 只更新正文，保留 rowid。
+    // 同一毫秒的记录或系统时间回拨时，按时间与随机编号排序会破坏这一顺序。
+    let mut stmt = db
+        .prepare(
+            "SELECT task,id,role,body,at FROM ade_checkpoints
+             WHERE ?1 IS NULL OR task=?1 ORDER BY rowid",
+        )
+        .map_err(DatabaseError::from)?;
+    let records = stmt
+        .query_map([task], |row| {
+            Ok(Record {
+                task: row.get(0)?,
+                message: Message {
+                    id: row.get(1)?,
+                    role: row.get(2)?,
+                    text: row.get(3)?,
+                    at: row.get(4)?,
+                    files: vec![],
+                },
+            })
+        })
+        .map_err(DatabaseError::from)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(DatabaseError::from)?;
+    Ok(records)
+}
+
+fn read_history(
+    db: &Connection,
+    id: &str,
+    before: u64,
+    limit: usize,
+) -> Result<Vec<(u64, Record)>> {
+    // 游标 0 表示最新一页。把分支留在 SQL 外，确保联合索引按 task 和 seq 定位。
+    let upper = if before == 0 {
+        i64::MAX
+    } else {
+        integer(before)? - 1
+    };
+    let mut stmt = db.prepare(HISTORY).map_err(DatabaseError::from)?;
+    let mut rows = stmt
+        .query(params![id, upper, integer(limit)?])
+        .map_err(DatabaseError::from)?;
+    let mut batch = Vec::new();
+    let mut bytes = 0;
+    while let Some(row) = rows.next().map_err(DatabaseError::from)? {
+        let value: Vec<u8> = row.get(1).map_err(DatabaseError::from)?;
+        bytes += value.len();
+        batch.push((
+            number(row, 0).map_err(DatabaseError::from)?,
+            serde_json::from_slice(&value)?,
+        ));
+        if bytes >= 1024 * 1024 {
+            break;
+        }
+    }
+    batch.reverse();
+    Ok(batch)
 }
 
 fn persist(tx: &Transaction<'_>, change: Commit<'_>) -> Db<Receipt> {
@@ -270,6 +321,9 @@ fn number(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(column)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
 }
+
+#[cfg(test)]
+mod history_page_tests;
 
 #[cfg(test)]
 mod tests {

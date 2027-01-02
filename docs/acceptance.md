@@ -13,7 +13,7 @@
 
 ## 阅读证据
 
-[实屏与启动补验](evidence/screen25.md)只改判了 AC19。第 13 轮初表保存在 `target/delivery25/`，补验后逐项对照见 `target/visible25/acceptance.tsv`，64 条性能记录见 `target/visible25/screen25-start/performance-64-delta.tsv`。以下 88 项不外推到后续修复 `da04a754`。
+[实屏与启动补验](evidence/screen25.md)只改判了 AC19。第 13 轮初表保存在 `target/delivery25/`，补验后逐项对照见 `target/visible25/acceptance.tsv`，64 条性能记录见 `target/visible25/screen25-start/performance-64-delta.tsv`。以下 88 项不外推到后续的收件箱修复 `da04a754` 或[历史读取修复](evidence/history25.md)。
 
 [实包与复核方法](evidence/round13.md)说明了统计范围、原表中的临时路径与交付目录的对应关系。点击[安装及回退](delivery.md)查看用法和限制。
 

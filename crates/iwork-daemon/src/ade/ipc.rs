@@ -217,28 +217,21 @@ impl Address {
                 if !b.tasks.contains_key(id) && !b.archives.contains_key(id) {
                     return Err(Fault::missing("记录不存在"));
                 }
-                let db = TaskStore::read_only(&self.path)?;
                 let limit = if q.limit == 0 {
                     100
                 } else {
                     q.limit.min(500) as usize
                 };
-                let rows = db.history(id, q.before, limit)?;
-                let more = rows.first().is_some_and(|(first, _)| *first > 1)
-                    && !db.history(id, rows[0].0, 1)?.is_empty();
-                let mut items: Vec<_> = rows
+                let page = TaskStore::read_only(&self.path)?.history_page(id, q.before, limit)?;
+                let items = page
+                    .records
                     .into_iter()
+                    .chain(page.pending.into_iter().map(|r| (0, r)))
                     .map(|(seq, r)| json!({"seq":seq,"message":r.message}))
                     .collect();
-                if q.before == 0 {
-                    items.extend(
-                        db.checkpoints()?
-                            .into_iter()
-                            .filter(|r| r.task == *id)
-                            .map(|r| json!({"seq":0,"message":r.message})),
-                    );
-                }
-                serde_json::to_vec(&json!({"items":items,"more":more}))?
+                let mut payload = json!({"more": page.more});
+                payload["items"] = Value::Array(items);
+                serde_json::to_vec(&payload)?
             }
             "search" => {
                 let mut ids = TaskStore::read_only(&self.path)?
@@ -342,6 +335,85 @@ impl EventSource for Address {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn t13_a4_only_the_latest_history_page_includes_live_messages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = iwork_store::DataDir::from_root(tmp.path().join("data"));
+        let mut db = TaskStore::open(&dir, 1, "a").unwrap();
+        let original = db.load().unwrap();
+        let mut board = original.clone();
+        board.tasks.insert(
+            "t".into(),
+            Task {
+                id: "t".into(),
+                ..Default::default()
+            },
+        );
+        let record = |task: &str, id: &str| Record {
+            task: task.into(),
+            message: Message {
+                id: id.into(),
+                role: "agent".into(),
+                text: format!("消息 {id}"),
+                ..Default::default()
+            },
+        };
+        let first = record("t", "first");
+        let next = record("t", "next");
+        let live = record("t", "open");
+        let receipt = db
+            .commit(Commit {
+                key: "page",
+                actor: "system",
+                at: 2,
+                answer: &Value::Null,
+                previous: &original,
+                current: &board,
+                records: &[first.clone(), next.clone()],
+            })
+            .unwrap();
+        db.checkpoint(&record("elsewhere", "other")).unwrap();
+        db.checkpoint(&live).unwrap();
+        let addr = Address {
+            tx: mpsc::channel(1).0,
+            view: Arc::new(RwLock::new((receipt.last, Arc::new(board)))),
+            files: Files(dir.root().into()),
+            path: dir.db_path(),
+            root: dir.root().into(),
+        };
+        let page = |before| {
+            let answer = addr
+                .query(
+                    pb::AdeQuery {
+                        operation: "history".into(),
+                        id: "t".into(),
+                        limit: 1,
+                        before,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            assert_eq!(answer.seq, receipt.last);
+            let Some(pb::query_result::Kind::Ade(body)) = answer.kind else {
+                panic!("没有任务记录")
+            };
+            assert!(!body.more);
+            serde_json::from_slice::<Value>(&body.data).unwrap()
+        };
+        let rows = db.history("t", 0, 10).unwrap();
+        let cursor = rows[1].0;
+        assert_eq!(
+            page(0),
+            json!({"more":true,"items":[{"seq":cursor,"message":next.message},{"seq":0,"message":live.message}]})
+        );
+        assert_eq!(
+            page(cursor),
+            json!({"more":false,"items":[{"seq":rows[0].0,"message":first.message}]})
+        );
+        assert_eq!(page(rows[0].0), json!({"more":false,"items":[]}));
+    }
+
     #[test]
     fn a2_rejects_reordered_repeated_and_interleaved_uploads() {
         let part = |id: &str, offset, last| pb::Chunk {
