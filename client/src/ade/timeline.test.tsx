@@ -386,3 +386,42 @@ it("T-13 A-4：查询赶在订阅前面返回时，不把旧行短暂放到末�
   expect(screen.getAllByText("核实数据行 201")).toHaveLength(1);
   expect(screen.queryByText("核实数据行 100")).not.toBeInTheDocument();
 });
+
+it.each(["查询先到", "增量先到", "继续检查点", "封存先到"])(
+  "T-13 A-4：%s，已封存的完整正文不被增量覆盖",
+  async (phase) => {
+    const { call, patch, change } = display(sample(1));
+    let finish!: (data: History) => void;
+    call.mockReturnValueOnce(
+      new Promise<History>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    open();
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    const data = page(1, 2);
+    const last = data.items[1];
+    const final = { ...last.message, text: "正文已经完整" };
+    const delta = () =>
+      patch(
+        create(AdeViewPatchSchema, {
+          deltas: [{ task: "t1", messageId: final.id, role: "agent", text: "正文已经" }],
+        }),
+      );
+    const seal = () => change("records", final.id, { task: "t1", message: final });
+    if (phase !== "查询先到") delta();
+    if (phase === "封存先到") seal();
+    data.items[1] = phase === "继续检查点" || phase === "封存先到"
+      ? { seq: 0, message: { ...final, text: "正文" } }
+      : { seq: last.seq, message: final };
+    finish(data);
+    await screen.findByText(data.items[0].message.text);
+    if (phase === "查询先到") delta();
+    const current = phase === "继续检查点" ? "正文已经" : final.text;
+    expect(screen.getAllByText(current)).toHaveLength(1);
+    expect(document.querySelectorAll('.timeline [data-key="e2"]')).toHaveLength(1);
+    if (phase !== "封存先到") seal();
+    expect(screen.getAllByText(final.text)).toHaveLength(1);
+    expect(screen.queryByText("正文已经")).not.toBeInTheDocument();
+  },
+);

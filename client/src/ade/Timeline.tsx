@@ -42,7 +42,14 @@ export function Timeline(p: { id: string }) {
   });
   const total = () => history().size + live().keys.length;
   const position = (id: string) => history().ordinal(id) ?? live().index.get(id);
-  const message = (id: string) => v.timeline(p.id)[id] ?? history().get(id);
+  function message(id: string) {
+    const stream = v.timeline(p.id)[id];
+    if (stream?.sealedAt) return stream;
+    // 历史可能先于订阅收到完整正文。流式片段只能替代同编号的未完成检查点。
+    const loaded = history();
+    const saved = loaded.get(id);
+    return saved && !loaded.isCheckpoint(id) ? saved : stream ?? saved;
+  }
   function idAt(index: number) {
     return history().idAt(index) ?? live().keys[index - history().size];
   }
@@ -91,7 +98,7 @@ export function Timeline(p: { id: string }) {
       batch(() => {
         setBefore(next);
         setHistory((rows) => {
-          rows.prepend(page.items.map((row) => row.message));
+          rows.prepend(page.items);
           return rows;
         });
         setMore(page.more);
