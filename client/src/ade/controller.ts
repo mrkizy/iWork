@@ -1,4 +1,4 @@
-import { batch, createContext, createMemo, createSignal, useContext } from "solid-js";
+import { batch, createContext, createMemo, createSignal, onCleanup, useContext } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { json, type Drop, type Transport } from "../bridge/call";
 import type { AdeViewPatch } from "../gen/iwork/v1/ade_pb";
@@ -28,7 +28,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const [generation, reloaded] = createSignal(0);
   const [ready, setReady] = createSignal(false);
   const [root, selectRoot] = createSignal("");
-  const [detail, selectDetail] = createSignal("");
+  const [detail, openDetail] = createSignal("");
   const [currentLetter, selectLetter] = createSignal("");
   const [project, selectProject] = createSignal("");
   const [activeArchive, setArchive] = createSignal("");
@@ -38,8 +38,11 @@ export function createView(io: Transport, notify: (s: string) => void) {
   const [dropped, drop] = createSignal<Drop>({});
   const [cloneStatus, setCloneStatus] = createSignal("");
   // 未封存的正文属于各自的会话，不能因用户离开页面而截断。
-  const [streams, setStreams] = createStore<Table<Table<Message & { sealed: boolean }>>>({});
-  const timeline = (task: string): Table<Message> => streams[task] ?? {};
+  type StreamRow = Message & { sealedAt: number };
+  const [streams, setStreams] = createStore<Table<Table<StreamRow>>>({});
+  const timeline = (task: string): Table<StreamRow> => streams[task] ?? {};
+  const readers = new Map<string, number>();
+  let sealOrder = 0;
   function prune(task: string, remove: (id: string) => boolean) {
     if (!streams[task]) return;
     setStreams(
@@ -50,12 +53,17 @@ export function createView(io: Transport, notify: (s: string) => void) {
       }),
     );
   }
-  function openDetail(id: string) {
-    const previous = detail();
-    if (previous === id) return;
-    batch(() => {
-      if (previous) prune(previous, (key) => streams[previous][key].sealed);
-      selectDetail(id);
+  // 只有执行记录页需要在历史查询之外暂存已落盘的正文。切到其他标签就释放。
+  function watchTimeline(task: string) {
+    readers.set(task, (readers.get(task) ?? 0) + 1);
+    onCleanup(() => {
+      const count = readers.get(task)! - 1;
+      if (count) {
+        readers.set(task, count);
+        return;
+      }
+      readers.delete(task);
+      prune(task, (key) => streams[task][key].sealedAt > 0);
     });
   }
   const pending = createMemo(() => Object.values(board.letters).filter((l) => l.state === "pending").length);
@@ -120,9 +128,9 @@ export function createView(io: Transport, notify: (s: string) => void) {
           id = change.id;
         if (key === "records") {
           const r = json<{ task: string; message: Message }>(change.valueJson);
-          if (r.task === detail()) {
+          if (readers.has(r.task)) {
             if (!streams[r.task]) setStreams(r.task, {});
-            setStreams(r.task, r.message.id, { ...r.message, sealed: true });
+            setStreams(r.task, r.message.id, { ...r.message, sealedAt: ++sealOrder });
           } else if (streams[r.task]?.[r.message.id]) {
             // 总入口从 ideas 读取封存正文，未打开的任务由历史查询提供。
             prune(r.task, (id) => id === r.message.id);
@@ -150,7 +158,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
         if (key === "letters") inputs.pruneLetter(id);
         if (change.removed && (key === "tasks" || key === "ideas")) {
           prune(id, () => true);
-          if (detail() === id) selectDetail("");
+          if (detail() === id) openDetail("");
         }
       }
       for (const d of p.deltas) {
@@ -167,7 +175,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
         if (!streams[d.task][d.messageId])
           setStreams(d.task, d.messageId, {
             id: d.messageId,
-            sealed: false,
+            sealedAt: 0,
             role: d.role,
             text: "",
             files: [],
@@ -227,6 +235,7 @@ export function createView(io: Transport, notify: (s: string) => void) {
     cloneStatus,
     setCloneStatus,
     timeline,
+    watchTimeline,
     activeArchive,
     setArchive,
     notify,

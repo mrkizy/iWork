@@ -12,6 +12,7 @@ const MARGIN = 8;
 // 只给当前视口和两侧的缓冲行创建 Markdown 节点。向前翻页时使用消息编号保留锚点。
 export function Timeline(p: { id: string }) {
   const v = useView();
+  createEffect(on(() => p.id, v.watchTimeline));
   const [history, setHistory] = createSignal(new HistoryIndex(), { equals: false });
   const [center, setCenter] = createSignal("");
   const [more, setMore] = createSignal(false);
@@ -23,7 +24,15 @@ export function Timeline(p: { id: string }) {
   let request = 0;
 
   const live = createMemo(() => {
-    const keys = Object.keys(v.timeline(p.id)).filter((id) => history().ordinal(id) === undefined);
+    const rows = v.timeline(p.id);
+    const loaded = history();
+    // 查询期间订阅可能跑过整页。比本页最早一行更早封存的记录，只能经向前翻页显示。
+    const first = loaded.idAt(0);
+    const boundary = first ? rows[first]?.sealedAt : 0;
+    const keys = Object.keys(rows).filter((id) => {
+      if (loaded.ordinal(id) !== undefined) return false;
+      return !boundary || !rows[id].sealedAt || rows[id].sealedAt > boundary;
+    });
     return { keys, index: new Map(keys.map((key, i) => [key, i])) };
   });
   const total = () => history().size + live().keys.length;

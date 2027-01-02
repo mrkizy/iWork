@@ -237,3 +237,118 @@ it("T-13：读取失败可重试，错位游标没有覆盖此前的消息", asy
     0, 0, 2, 2,
   ]);
 });
+
+it("T-13 A-4：在目标页停留期间写入的旧记录不会排到最新一页后面", async () => {
+  const { call, patch } = display(sample(1));
+  click("任务树");
+  click("测试任务1");
+  const received = page(1, 300).items;
+  patch(
+    create(AdeViewPatchSchema, {
+      changes: received.map(({ message }) => ({
+        collection: "records",
+        id: message.id,
+        valueJson: encode({ task: "t1", message }),
+      })),
+    }),
+  );
+  call.mockResolvedValueOnce(page(201, 100));
+  click("执行记录");
+  await waitFor(() => expect(call).toHaveBeenCalledWith("query", "history", { id: "t1", before: 0 }));
+  expect(screen.getAllByText("核实数据行 300")).toHaveLength(1);
+  expect(screen.queryByText("核实数据行 200")).not.toBeInTheDocument();
+});
+
+it("T-13：离开执行记录时释放已封存的行，保留未结束的正文", async () => {
+  const { call, change, patch } = display(sample(1));
+  call.mockResolvedValueOnce(page(1, 1));
+  open();
+  await screen.findByText("核实数据行 1");
+  const { message } = page(2, 1).items[0];
+  change("records", message.id, { task: "t1", message });
+  await screen.findByText("核实数据行 2");
+  const send = (text: string) =>
+    patch(create(AdeViewPatchSchema, { deltas: [{ task: "t1", messageId: "pending", role: "agent", text }] }));
+  send("核实新");
+  click("目标");
+  send("数据");
+  call.mockResolvedValueOnce(page(3, 100));
+  click("执行记录");
+  await screen.findByText("核实数据行 102");
+  expect(screen.getAllByText("核实新数据")).toHaveLength(1);
+  expect(screen.queryByText("核实数据行 2")).not.toBeInTheDocument();
+  send("完毕");
+  expect(screen.getByText("核实新数据完毕")).toBeInTheDocument();
+});
+
+it("T-13 A-4：查询与订阅跨越整页时，更早的提交不能跟在新消息后面", async () => {
+  const { call, patch } = display(sample(1));
+  let finish!: (page: History) => void;
+  call.mockReturnValueOnce(
+    new Promise<History>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  open();
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  // 读取第一页期间，订阅先后送达更早一页、当前页以及快照之后的记录。
+  patch(
+    create(AdeViewPatchSchema, {
+      changes: page(1, 201).items.map(({ message }) => ({
+        collection: "records",
+        id: message.id,
+        valueJson: encode({ task: "t1", message }),
+      })),
+      deltas: [{ task: "t1", messageId: "new", role: "agent", text: "仍在输出" }],
+    }),
+  );
+  finish(page(101, 100));
+  await screen.findByRole("button", { name: "加载更早记录" });
+  const shown = screen.getByRole("log").textContent!;
+  expect(shown).toContain("核实数据行 200");
+  expect(shown).not.toContain("核实数据行 100");
+  expect(shown.indexOf("核实数据行 201")).toBeGreaterThan(shown.indexOf("核实数据行 200"));
+  expect(shown.indexOf("仍在输出")).toBeGreaterThan(shown.indexOf("核实数据行 201"));
+  call.mockResolvedValueOnce(page(1, 100));
+  const box = screen.getByRole("log");
+  layout(box);
+  box.scrollTop = 0;
+  fireEvent.scroll(box);
+  await waitFor(() => expect(call).toHaveBeenCalledWith("query", "history", { id: "t1", before: 101 }));
+  await waitFor(() => expect(box.scrollTop).toBe(7200));
+  expect(screen.getAllByText("核实数据行 100")).toHaveLength(1);
+  expect(screen.getAllByText("核实数据行 101")).toHaveLength(1);
+  box.scrollTop = box.scrollHeight - box.clientHeight;
+  fireEvent.scroll(box);
+  await screen.findByText("核实数据行 201");
+  expect(screen.getAllByText("仍在输出")).toHaveLength(1);
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it("T-13：在其他标签页封存的消息，返回时即使历史仍未返回也不显示残缺片段", async () => {
+  const { call, change, patch } = display(sample(1));
+  call.mockResolvedValueOnce(page(1, 1));
+  open();
+  await screen.findByText("核实数据行 1");
+  patch(
+    create(AdeViewPatchSchema, {
+      deltas: [{ task: "t1", messageId: "e2", role: "agent", text: "未完成片段" }],
+    }),
+  );
+  await screen.findByText("未完成片段");
+  click("目标");
+  change("records", "e2", { task: "t1", message: page(2, 1).items[0].message });
+  let finish!: (value: History) => void;
+  call.mockReturnValueOnce(
+    new Promise<History>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  click("执行记录");
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("未完成片段")).not.toBeInTheDocument();
+  finish(page(1, 2));
+  await screen.findByText("核实数据行 2");
+  expect(screen.getAllByText("核实数据行 2")).toHaveLength(1);
+  expect(screen.queryByText("未完成片段")).not.toBeInTheDocument();
+});
